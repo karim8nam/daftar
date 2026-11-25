@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.24.0";</script><meta charset="utf-8">
+<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.25.0";</script><meta charset="utf-8">
 <!-- سياسة الأمان (CSP): البرنامج مبيشغّلش أي كود غير ملفاته هو، ومبيكلمش أي سيرفر غير السحابة بتاعته (Supabase).
      لو حد قدر يدخّل نص خبيث في البيانات، المتصفح هيمنعه يحمّل كود من برا أو يبعت البيانات لمكان تاني. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'">
@@ -746,7 +746,7 @@ function orderRowHtml(o,orderNo,withSel,withStatus){
   const sel=withSel?`<td><input type="checkbox" class="order-sel" value="${esc(String(o.id))}"${window.daftarOrderSel?.has(String(o.id))?' checked':''} onchange="toggleOrderSel(this.value,this.checked)" title="تحديد للترحيل المجمّع"></td>`:'';
   // كل أوامر الطلبية في قايمة ⋮ (زي المخزون). الطلبيات المترحّلة ليها خانة «الحالة» بس.
   const status=o.received?`<td><span class="badge badge-status">✓ ${o.invoiced?'اتفوترت':'تم الترحيل'}</span></td>`:withStatus?'<td>⏳ لسه ما اترحّلتش</td>':'';
-  // طلبية اتبعتت للمصنع (49-factory-link.js): باتش كل سطر، وحالتها في المصنع ورقم إذن الخروج
+  // طلبية اتبعتت للمصنع (49-factory-link.js): باتش كل سطر، وحالتها في المصنع ورقم إذن تسليم البضاعة
   const fl=o.factory&&typeof factoryNoteHtml==='function';
   return `<tr>${sel}<td>#${orderNo.get(String(o.id))}</td><td>${o.date}${!o.received&&o.expectedPickupDate?`<br><small class="pickup-date" title="ميعاد الاستلام الجديد">الاستلام: ${esc(o.expectedPickupDate)}</small>`:''}${o.splitFrom&&orderNo.get(String(o.splitFrom))?`<br><small class="pickup-date" title="الجزء اللي لسه ما وصلش من طلبية اترحّل منها جزء">باقي طلبية #${orderNo.get(String(o.splitFrom))}</small>`:''}${o.splitTo&&orderNo.get(String(o.splitTo))?`<br><small class="pickup-date" title="اترحّل منها جزء بس">الباقي في #${orderNo.get(String(o.splitTo))}</small>`:''}</td><td>${esc(o.customer)||'المخزون العام'}</td><td>${items.map(i=>`${esc(i.productName)}${i.sku?` <small>(${esc(i.sku)})</small>`:''} × ${i.quantity}${fl&&i.batchNo?` <small>(باتش ${esc(i.batchNo)})</small>`:''}`).join('، ')}${fl?factoryNoteHtml(o):''}</td><td>${money(o.total)}</td><td>${money(o.deposit||0)}</td>${status}<td><div class="row-actions">${rowMenuButton(`openOrderMenu('${o.id}',this)`,'أوامر الطلبية')}</div></td></tr>`;
 }
@@ -9264,7 +9264,7 @@ if(!window.daftarElectron&&/^https?:$/.test(location.protocol)){
 // - «📤 ابعت للمصنع» (من ⋮ في كل طلبية): الطلبية بتبقى «طلب» معتمد في المصنع بأسعار القائمة باسم العميل.
 //   كل صنف بيتربط بصنف من قائمة أسعار المصنع (الاختيار بيتحفظ على صنف الكتالوج للمرة الجاية)، وسعر المصنع للصنف بيبقى سعر القائمة.
 // - أول ما البرنامج يفتح وكل 3 دقايق (وزرار «🔄 حدّث دلوقتي»): بيجيب من المصنع الباتشات اللي اتحطت لكل صنف (السطر بيتقسم
-//   لو أكتر من باتش)، حالة الطلبية، رقم إذن الخروج، وفواتير المصنع ← «حساب المصنع» (قيد لكل فاتورة، وبيتعدّل لو الفاتورة اتعدّلت).
+//   لو أكتر من باتش)، حالة الطلبية، رقم إذن تسليم البضاعة، وفواتير المصنع ← «حساب المصنع» (قيد لكل فاتورة، وبيتعدّل لو الفاتورة اتعدّلت).
 // - الطلبية اللي اتبعتت: الترحيل للمخزون مبيسجلش قيد في حساب المصنع (فاتورة المصنع بتيجي بدل كده)، ومبتتعدّلش ولا تتلغي من هنا
 //   (من المصنع) — إلا لو المصنع رفضها أو لغاها.
 // - «📦 الجاهز في المصنع» (2.7.0 — من «تسجيل طلبية» أو صفحة الربط): الباتشات الجاهزة باسم المصنع أو باسم الفرع ← طلبية من الجاهز
@@ -9350,7 +9350,7 @@ function factoryNoteHtml(o){
   const adds=f.adds||[],wait=adds.filter(a=>a.state==='sending'),lastAdd=adds[adds.length-1];
   const addNote=wait.length?`<br><small class="factory-link-note">⏳ زيادة قيد الإرسال للمصنع (${wait.map(a=>esc(factoryAddText(a))).join('، ')})</small>`
     :lastAdd&&lastAdd.state==='error'?`<br><small class="factory-link-note bad">⚠️ المصنع مقبلش الزيادة (${esc(factoryAddText(lastAdd))}): ${esc(lastAdd.error||'')}</small>`:'';
-  return `<br><small class="factory-link-note${st==='error'||st==='cancelled'?' bad':''}">${FACTORY_STAGE_LABEL[st]||''}${f.track&&st!=='cancelled'?` (${esc(f.track)})`:''}${f.number?` — طلب ${esc(f.number)}`:''}${(f.exits||[]).length?` — إذن خروج ${f.exits.map(esc).join('، ')}`:''}${st==='error'&&f.error?`: ${esc(f.error)}`:''}${st==='cancelled'&&f.reason?`: ${esc(f.reason)}`:''}</small>${addNote}`;
+  return `<br><small class="factory-link-note${st==='error'||st==='cancelled'?' bad':''}">${FACTORY_STAGE_LABEL[st]||''}${f.track&&st!=='cancelled'?` (${esc(f.track)})`:''}${f.number?` — طلب ${esc(f.number)}`:''}${(f.exits||[]).length?` — إذن تسليم بضاعة ${f.exits.map(esc).join('، ')}`:''}${st==='error'&&f.error?`: ${esc(f.error)}`:''}${st==='cancelled'&&f.reason?`: ${esc(f.reason)}`:''}</small>${addNote}`;
 }
 const factoryAddText=a=>(a.lines||[]).map(l=>`${l.name||''} ⁦+${l.n}⁩`).join('، ');
 // المرحلة من بيانات المصنع: اتلغى / اتقفل / خرج كله / خرج جزء / جاهز / بيتصنع / مستني
@@ -9536,7 +9536,7 @@ function syncFactoryInvoices(st){
       if(ex){if(+ex.amount!==amount){ex.amount=amount;changed=true;}continue;}
       if(tomb[String(id)])continue;
       db.factoryLedger.push({id,type:'debit',amount,date:cairoDate(inv.created_at),factoryInvoiceId:Number(inv.id),factoryOrderUid:String(fo.uid),
-        note:`فاتورة المصنع ${inv.number}${local?` — طلبية #${displayNo('orders',local.id)}`:''} — ${fo.customer||''}${inv.exit_no?` — إذن خروج ${inv.exit_no}`:''}`});
+        note:`فاتورة المصنع ${inv.number}${local?` — طلبية #${displayNo('orders',local.id)}`:''} — ${fo.customer||''}${inv.exit_no?` — إذن تسليم بضاعة ${inv.exit_no}`:''}`});
       changed=true;
     }
   }
@@ -9597,10 +9597,13 @@ async function openSendToFactory(id){
   box.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
   box.querySelector('.settlement-backdrop').onclick=close;
   const pick=i=>opts.find(x=>x.v===box.querySelector(`.fl-opt[data-i="${i}"]`).value)||null;
+  // (2.25.0) المصنع بياخد كل صنف بالعبوة ووزنها: سعر بالطن ← لو في القائمة عبوة بنفس الوزن بتتبعت بيها وبسعرها،
+  // غير كده بعبوة الصنف عندك وسعرها = سعر الطن × الوزن (زي المصنع بالظبط)
+  const effOpt=(opt,it)=>opt&&opt.unit==='ton'&&+it.packageWeight>0?(opts.find(x=>x.pid===opt.pid&&x.unit==='package'&&Math.abs(x.weight-(+it.packageWeight))<1e-6)||opt):opt;
   const lineTotal=(opt,it)=>opt.unit==='ton'?opt.price*(+it.quantity||0)*(+it.packageWeight||0)/1000:opt.price*(+it.quantity||0);
   const sum=()=>{
     let tot=0,miss=0;
-    items.forEach((it,i)=>{const opt=pick(i);const pc=box.querySelector(`.fl-price[data-i="${i}"]`),tc=box.querySelector(`.fl-total[data-i="${i}"]`);
+    items.forEach((it,i)=>{const opt=effOpt(pick(i),it);const pc=box.querySelector(`.fl-price[data-i="${i}"]`),tc=box.querySelector(`.fl-total[data-i="${i}"]`);
       box.querySelector(`.fl-chosen[data-i="${i}"]`).textContent=opt?opt.label:'';
       if(!opt){miss++;pc.textContent='—';tc.textContent='—';return;}
       pc.textContent=opt.unit==='ton'?`${money(opt.price)} للطن`:money(opt.price);
@@ -9617,14 +9620,15 @@ async function openSendToFactory(id){
     btn.disabled=true;
     try{
       // (2.8.0) الحصوة لكل صنف — المصنع بيقبل اختياراته بس (ناعم، خشن، نص مللي، 1، 1.5، 2، 3 مللي، أو بدون)
-      const lines=items.map((it,i)=>{const opt=pick(i),key='L'+(i+1),code=String(it.sku||'').trim()||null,pebble=String(it.pebble||'').trim()||null;
-        return opt.unit==='ton'?{key,product_id:opt.pid,unit:'ton',quantity_kg:flNum((+it.quantity)*(+it.packageWeight)),code,pebble}
+      const lines=items.map((it,i)=>{const opt=effOpt(pick(i),it),key='L'+(i+1),code=String(it.sku||'').trim()||null,pebble=String(it.pebble||'').trim()||null;
+        // (2.25.0) المصنع بياخد كل صنف بالعبوة ووزنها حتى لو سعره بالطن (العبوة اللي ملهاش سعر في القائمة = سعر الطن × وزنها)
+        return opt.unit==='ton'?{key,product_id:opt.pid,unit:'package',package_type:String(it.packageType||'').trim()||'شكارة',weight:flNum(+it.packageWeight),count:String(+it.quantity),code,pebble}
           :{key,product_id:opt.pid,unit:'package',package_type:opt.type,weight:flNum(opt.weight),count:String(+it.quantity),code,pebble};});
       const payload={ext_ref:String(displayNo('orders',o.id)),customer,phone:o.customer?(getCustomerPhone(o.customer)||null):null,
         note:box.querySelector('#flSendNote').value.trim()||null,is_tax:false,phone_at:new Date().toISOString(),lines};
       // الطلبية نفسها: مفتاح لكل سطر (عشان الباتشات ترجع لنفس السطر)، وسعر المصنع = سعر القائمة، وصنف المصنع بيتحفظ على صنف الكتالوج
       if(!o.items?.length)o.items=items.map(it=>({...it}));
-      o.items.forEach((it,i)=>{const opt=pick(i);it.flk='L'+(i+1);it.factoryPrice=Math.round(factoryLinePrice(opt,it)*100)/100;
+      o.items.forEach((it,i)=>{const opt=pick(i);it.flk='L'+(i+1);it.factoryPrice=Math.round(factoryLinePrice(effOpt(opt,it),it)*100)/100;
         const fi=(db.factoryItems||[]).find(x=>String(x.id)===String(it.factoryProductId));if(fi&&fi.factoryLink?.v!==opt.v)fi.factoryLink={v:opt.v,label:opt.label};});
       const f0=o.items[0];Object.assign(o,{factoryPrice:f0.factoryPrice});
       o.factory={uid:crypto.randomUUID(),sentAt:new Date().toISOString(),state:'sending',payload};
@@ -10026,7 +10030,7 @@ function renderFactoryLinkPanel(){
   const s=flStore();
   if(!s?.refresh){
     el.innerHTML=`<h2>🏭 ربط المصنع (دفتر اميك)</h2>
-      <p class="notice">البرنامج ده يقدر يبعت الطلبيات للمصنع على طول («📤 ابعت للمصنع» من ⋮ في كل طلبية) — وبيرجعلك منه الباتشات اللي اتحطت لكل صنف، وحالة الطلبية، ورقم إذن الخروج، وفواتير المصنع في «حساب المصنع».<br>اسم الدخول والباسورد بيعملهم صاحب المصنع من «الإعدادات ← الفروع ← 🔗 ربط البرنامج».</p>
+      <p class="notice">البرنامج ده يقدر يبعت الطلبيات للمصنع على طول («📤 ابعت للمصنع» من ⋮ في كل طلبية) — وبيرجعلك منه الباتشات اللي اتحطت لكل صنف، وحالة الطلبية، ورقم إذن تسليم البضاعة، وفواتير المصنع في «حساب المصنع».<br>اسم الدخول والباسورد بيعملهم صاحب المصنع من «الإعدادات ← الفروع ← 🔗 ربط البرنامج».</p>
       ${s?.lastError?`<div class="notice tone-danger">${esc(s.lastError)}</div>`:''}
       <form id="factoryLinkForm" class="form" autocomplete="off"><label>اسم الدخول<input name="user" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(s?.username||'')}"></label><label>الباسورد<input name="pass" type="password" dir="ltr" autocomplete="off"></label>
       <div class="form-actions" style="grid-column:1/-1"><button type="submit" class="primary">دخول</button></div></form>`;
