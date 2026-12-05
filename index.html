@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.25.0";</script><meta charset="utf-8">
+<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.26.0";</script><meta charset="utf-8">
 <!-- سياسة الأمان (CSP): البرنامج مبيشغّلش أي كود غير ملفاته هو، ومبيكلمش أي سيرفر غير السحابة بتاعته (Supabase).
      لو حد قدر يدخّل نص خبيث في البيانات، المتصفح هيمنعه يحمّل كود من برا أو يبعت البيانات لمكان تاني. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'">
@@ -783,7 +783,7 @@ function orderMenuActions(o){
   // (2.10.0) اتبعتت ولسه مخلصتش: زيادة كمية صنف فيها (على نفس الطلب، والباتش اللي لسه متبدأش بيكبر)
   if(typeof factoryAddable==='function'&&factoryAddable(o))acts.push({label:'➕ زيادة على الطلبية',run:()=>openFactoryIncrease(o.id)});
   if(!o.received)acts.push({label:'📦 ترحيل للمخزون (كله أو جزء)',run:()=>openReceiveOrder(o.id)});
-  if(!o.invoiced)acts.push({label:'✏️ تعديل',run:()=>editOrder(o.id)});
+  if(!o.invoiced)acts.push({label:typeof factoryEditable==='function'&&factoryEditable(o)?'✏️ تعديل (في المصنع)':'✏️ تعديل',run:()=>editOrder(o.id)});
   acts.push({label:'📄 إرسال الطلبية على واتساب',run:()=>sendOrderWhatsApp(o.id)});
   if(o.received&&!o.invoiced&&o.customer)acts.push({label:'💬 إرسال رسالة الوصول',run:()=>openArrivalMessages([o.id])});
   acts.push({label:'📝 تحويل لعرض سعر',run:()=>convertOrderToQuote(o.id)});
@@ -1716,8 +1716,12 @@ function renderQuoteCart(){
  const el=document.querySelector('#quoteCart');if(!el)return;
  const total=Math.max(0,Math.round((quoteCart.reduce((s,x)=>s+(+x.total||0),0)+formTransport('#quoteForm')-formDiscount('#quoteForm'))*100)/100);   // (2.11.0 − الخصم)
  const liveTotal=document.querySelector('#quoteForm [name=quoteTotal]');if(liveTotal)liveTotal.value=money(total);
- el.innerHTML=quoteCart.length?table(['الصنف','المصدر','الكمية','السعر','الإجمالي',''],quoteCart.map((x,i)=>`<tr><td>${esc(x.productName)}</td><td>${esc(x.sourceLabel)}</td><td>${quoteQtyText(x,true)}</td><td>${money(x.unitPrice)} / ${x.unit==='ton'?'طن':'عبوة'}</td><td>${money(x.total)}</td><td><button type="button" class="danger" onclick="quoteCart.splice(${i},1);renderQuoteCart()">إزالة</button></td></tr>`)):'<div class="notice">لم تتم إضافة أصناف لعرض السعر.</div>';
+ // (2.26.0) الكود بيتكتب في الجدول نفسه (بيتطبع في عرض السعر، وبيتنقل للطلبية/الفاتورة لما يتحوّل)
+ el.innerHTML=quoteCart.length?table(['الصنف','الكود','المصدر','الكمية','السعر','الإجمالي',''],quoteCart.map((x,i)=>`<tr><td>${esc(x.productName)}</td><td>${quoteCartSku(i)}</td><td>${esc(x.sourceLabel)}</td><td>${quoteQtyText(x,true)}</td><td>${money(x.unitPrice)} / ${x.unit==='ton'?'طن':'عبوة'}</td><td>${money(x.total)}</td><td><button type="button" class="danger" onclick="quoteCart.splice(${i},1);renderQuoteCart()">إزالة</button></td></tr>`)):'<div class="notice">لم تتم إضافة أصناف لعرض السعر.</div>';
 }
+
+// خانة الكود في سطر عرض السعر (نفس قايمة الأكواد بتاعة الطلبية). Enter مبيحفظش العرض.
+function quoteCartSku(i){return `<input value="${esc(quoteCart[i]?.sku||'')}" placeholder="الكود" aria-label="الكود" style="width:100%;min-width:64px;max-width:120px;box-sizing:border-box" list="allSkuList" autocomplete="off" onfocus="fillSkuDatalist('allSkuList')" onkeydown="if(event.key==='Enter')event.preventDefault()" oninput="if(quoteCart[${i}])quoteCart[${i}].sku=this.value.trim()">`;}
 
 let orderCart=[];
 // «الحصوة» (2.8.0): نفس اختيارات المصنع — فاضي = بدون. القيمة القديمة اللي اتكتبت بإيدك قبل كده بتفضل ظاهرة لحد ما تغيّرها.
@@ -1849,7 +1853,11 @@ async function editOrder(id){
   const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return daftarAlert('لم يتم العثور على الطلبية.');
   if(o.invoiced||o.invoiceId)return daftarAlert('الطلبية دي اتعملها فاتورة، فمينفعش تتعدّل. لو فيه غلط، ألغِ الفاتورة الأول من ملف العميل.');
   if(o.received)return openReceivedOrderEdit(o.id);
-  if(orderSentToFactory(o))return daftarAlert(`الطلبية دي اتبعتت للمصنع${o.factory.number?` (طلب ${o.factory.number})`:''} — التعديل من المصنع (كلّم المبيعات يلغوها وابعتها تاني بعد التعديل).${typeof factoryAddable==='function'&&factoryAddable(o)?'\nلو عايز تزوّد كمية صنف فيها: ⋮ ← «➕ زيادة على الطلبية» (على نفس الطلب ونفس الباتش لو لسه متبدأش).':''}\nالباتشات والحالة بتتحدّث هنا لوحدها.`);
+  // (2.26.0) اتبعتت للمصنع: التعديل بيروح للمصنع الأول (لكل صنف لوحده — 49-factory-link.js)
+  if(orderSentToFactory(o)){
+    if(typeof factoryEditable==='function'&&factoryEditable(o))return openFactoryOrderEdit(o.id);
+    return daftarAlert(`الطلبية دي اتبعتت للمصنع${o.factory.number?` (طلب ${o.factory.number})`:''} وحالتها «${(typeof FACTORY_STAGE_LABEL!=='undefined'&&FACTORY_STAGE_LABEL[factoryStageOf(o)])||''}» — مينفعش تتعدّل دلوقتي.${factoryStageOf(o)==='sending'?'\nاستنى لما توصل المصنع وبعدين عدّلها.':''}\nالباتشات والحالة بتتحدّث هنا لوحدها.`);
+  }
   if(orderCart.length&&String(window.daftarEditingOrderId)!==String(o.id)&&!await daftarConfirm('سلة الطلبية فيها أصناف لسه ما اتحفظتش، وهتتمسح. تكمّل؟'))return;
   orderCart=orderItemsOf(o).map(i=>({...i,quantity:+i.quantity||0,salePrice:+(i.salePrice??i.unitPrice)||0,total:(+i.quantity||0)*(+(i.salePrice??i.unitPrice)||0)}));
   document.querySelector('[data-page=orders]').click();showPageView('orders','new');
@@ -1898,8 +1906,12 @@ async function cancelOrder(id){
   const o=db.orders.find(x=>String(x.id)===String(id));
   if(!o)return daftarAlert('لم يتم العثور على الطلبية.');
   if(o.received)return daftarAlert('لا يمكن إلغاء طلبية تم ترحيلها للمخزون.');
-  // اتبعتت للمصنع: الإلغاء من المصنع — إلا لو المصنع قفل الباقي (الباقي مش جاي)
-  if(orderSentToFactory(o)&&o.factory.stage!=='closed')return daftarAlert(`الطلبية دي اتبعتت للمصنع${o.factory.number?` (طلب ${o.factory.number})`:''} — الإلغاء من المصنع (كلّم المبيعات).\nأول ما المصنع يلغيها هتقدر تلغيها هنا.`);
+  // اتبعتت للمصنع: الإلغاء بيروح للمصنع الأول — إلا لو المصنع قفل الباقي (الباقي مش جاي)
+  // (2.26.0) لو لسه في المصنع ومخلصتش: الإلغاء بيتبعت للمصنع الأول، وبعد ما يلغيها بتتمسح هنا
+  if(orderSentToFactory(o)&&o.factory.stage!=='closed'){
+    if(typeof factoryEditable==='function'&&factoryEditable(o))return cancelFactoryOrder(o.id);
+    return daftarAlert(`الطلبية دي اتبعتت للمصنع${o.factory.number?` (طلب ${o.factory.number})`:''} — مينفعش تتلغي دلوقتي (${(typeof FACTORY_STAGE_LABEL!=='undefined'&&FACTORY_STAGE_LABEL[factoryStageOf(o)])||''}).\nأول ما المصنع يلغيها هتقدر تمسحها هنا.`);
+  }
   const no=displayNo('orders',o.id);
   // دفعة مقدمة الطلبية نوعين: كاش دفعه العميل، وجزء جه من رصيد مرتجعاته. قبل كده إلغاء الطلبية
   // كان بيمسح الدفعة المقدمة من حساب العميل خالص (الفلوس بتختفي). دلوقتي الكاش بنسأل عنه (يفضل
@@ -1968,8 +1980,13 @@ function applyOrderTransport(o,amount,acc){
 // بيبقى طلبية جديدة لسه ما اترحّلتش لنفس العميل بنفس الأسعار والتاريخ. الدفعة المقدمة بيفضل على اللي وصل (هو اللي هيتفوتر
 // الأول)، ولو أكبر من قيمته الزيادة بتتنقل مع الباقي — كاش الأول، ورصيد المرتجعات بعده.
 function orderItemsForReceive(o){return o.items?.length?o.items:[{factoryProductId:o.factoryProductId,productName:o.productName,sku:o.sku,quantity:o.quantity,factoryPrice:o.factoryPrice,salePrice:o.salePrice,packageWeight:o.packageWeight,batchNo:o.batchNo,pebble:o.pebble||''}];}
-function openReceiveOrder(id){
+async function openReceiveOrder(id){
   const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return;if(o.received)return daftarAlert('هذه الطلبية تم ترحيلها بالفعل.');
+  {const t=orderStockTrace(o);if(t){
+    if(!await daftarConfirm(`${orderTraceText(o,t)}\n\nأعلّمها «اترحّلت» من غير ما أزوّد المخزون (ولا حساب المصنع)؟`))return;
+    markOrderReceivedNoStock(o,t);save();scheduleRender();
+    return daftarToast(`طلبية #${displayNo('orders',o.id)} اتعلّمت «اترحّلت» — المخزون زي ما هو.`);
+  }}
   const items=orderItemsForReceive(o);
   let old=document.getElementById('daftarReceiveModal');if(old)old.remove();
   const box=document.createElement('div');box.id='daftarReceiveModal';
@@ -2046,8 +2063,29 @@ function receiveOrderPartial(o,rec){
 // ترحيل طلبية للمخزون (من غير حفظ ولا رسائل): بيضيف أصنافها للمخزون (محجوزة لعميلها لو ليها عميل)
 // وبيسجل قيمتها في حساب المصنع. بيرجّع رسالة خطأ لو فيه مشكلة، أو '' لو تمام.
 // بيستخدمه الترحيل العادي والترحيل المجمّع، عشان الاتنين يعملوا نفس الحاجة بالظبط.
+// (2.26.0) بضاعة الطلبية دخلت المخزون قبل كده؟ (أسطر مخزون أو فواتير مربوطة بيها — الربط ده بيتعمل بس وقت الترحيل)
+// ده بيحصل لو الطلبية رجعت «لسه ما اترحّلتش» بعد الترحيل (نسخة قديمة من جهاز تاني قبل 2.26.0) — ترحيلها تاني كان بيدخّلها المخزون مرتين.
+function orderStockTrace(o){
+  if(!o||o.received)return null;
+  const id=String(o.id);
+  const rows=db.products.filter(p=>String(p.orderId||'')===id);
+  const sold=db.invoices.some(inv=>(inv.items||[]).some(it=>String(it.orderId||'')===id||String(it.fromOrderId||'')===id));
+  if(!rows.length&&!sold&&!(o.partialInvoices||[]).length)return null;
+  return {rows,sold};
+}
+// تعليم الطلبية «اترحّلت» من غير ما المخزون يزيد (بضاعتها دخلت فعلاً) — بإيد المستخدم بس.
+function markOrderReceivedNoStock(o,trace){
+  o.received=true;
+  o.receivedDate=trace.rows.map(p=>p.receivedDate).filter(Boolean).sort()[0]||today();
+  if(trace.rows.length){
+    o.receivedLines=trace.rows.map(p=>({productId:p.id,quantity:+p.orderQuantity||+p.stock||0}));
+    o.receivedProductIds=trace.rows.map(p=>p.id);o.receivedProductId=trace.rows[0].id;
+  }
+}
+const orderTraceText=(o,t)=>`بضاعة طلبية #${displayNo('orders',o.id)} دخلت المخزون قبل كده${t.rows.length?` (${t.rows.length} سطر في المخزون مربوط بيها)`:''}${t.sold||(o.partialInvoices||[]).length?' واتباع منها في فواتير':''} — يعني اترحّلت بالفعل، والطلبية رجعت «لسه ما اترحّلتش» بالغلط.`;
 function receiveOrderCore(o){
   if(!o||o.received)return 'هذه الطلبية تم ترحيلها بالفعل.';
+  {const t=orderStockTrace(o);if(t)return orderTraceText(o,t)+' ماتترحّلش تاني (عشان المخزون ميزيدش مرتين) — افتح «📦 ترحيل للمخزون» من قايمة الطلبية لوحدها وعلّمها «اترحّلت».';}
   const items=o.items?.length?o.items:[{factoryProductId:o.factoryProductId,productName:o.productName,sku:o.sku,quantity:o.quantity,factoryPrice:o.factoryPrice,salePrice:o.salePrice,packageWeight:o.packageWeight,batchNo:o.batchNo,pebble:o.pebble||''}];
   const owner=o.customer||'المخزون العام';let receivedProducts=[];
   // بضاعة العميل المحجوزة بتتجمع بس على سطر من نفس الطلبية: طلبيتين لنفس العميل ونفس الصنف
@@ -3009,7 +3047,7 @@ function customerRecords(name){
   return {inv:db.invoices.filter(x=>x.customer===name),pay:db.customerPayments.filter(x=>x.customer===name&&!x.invoiceId),ret:db.customerReturns.filter(x=>x.customer===name),ord:db.orders.filter(x=>x.customer===name)};
 }
 // (2.24.0) كل فلوس العميل بتدخل حسابه يوم ما اتدفعت — ومنها الدفعة المقدمة على الطلبية (حتى لو الطلبية لسه ما اتسلمتش):
-//   الرصيد = الافتتاحي + عروض الأسعار والمديونيات − المدفوع معاها كاش − سندات القبض − المرتجعات (صافي − اللي اترد نقدًا)
+//   الرصيد = الافتتاحي + الفواتير والمديونيات − المدفوع معاها كاش − سندات القبض − المرتجعات (صافي − اللي اترد نقدًا)
 //            − الدفعات المقدمة على الطلبيات
 // الطلبية نفسها مش عليه لحد ما تتعمل بيها فاتورة. والدفعة المقدمة بتفضل مخصوصة لطلبيتها: «المطلوب عند التسليم»
 // و«الرصيد المتاح لشغل جديد» والتذكير بالدين بيستبعدوها (customerBalanceExHeld).
@@ -3070,21 +3108,21 @@ function customerAccountEntries(name){
   for(const x of g.inv){
     const no=displayNo('invoices',x.id),total=cR2(Math.max(0,+x.total||0));
     if(isDebtRecord(x))ev.push({date:x.date||'',id:+x.id||0,seq:0,kind:'debt',ref:x,label:x.jobId?'شغلانة':'إشعار مديونية',doc:'',details:esc(x.note||'')||'مديونية على العميل',debit:total,credit:0});
-    else ev.push({date:x.date||'',id:+x.id||0,seq:0,kind:'invoice',ref:x,label:'عرض سعر',doc:'#'+no,details:customerItemsText(x.items,true)+(docDiscount(x)>0?`<br>الخصم: ${money(docDiscount(x))}`:'')+(docTransport(x)>0?`<br>مصروفات النقل: ${money(docTransport(x))}`:''),debit:total,credit:0});
+    else ev.push({date:x.date||'',id:+x.id||0,seq:0,kind:'invoice',ref:x,label:'فاتورة',doc:'#'+no,details:customerItemsText(x.items,true)+(docDiscount(x)>0?`<br>الخصم: ${money(docDiscount(x))}`:'')+(docTransport(x)>0?`<br>مصروفات النقل: ${money(docTransport(x))}`:''),debit:total,credit:0});
     const own=Math.min(Math.max(0,+x.total||0),invoiceOwnCash(x)),fromOrder=cR2(invoiceOwnPaid(x)-own),o=ordByInv.get(String(x.id));
     // (2.24.0) الدفعة المقدمة من الطلبية ظاهرة يوم ما اتدفعت (سطر الطلبية) — هنا للعلم بس في التفاصيل
     if(fromOrder>0&&ev.length){const last=ev[ev.length-1];last.details+=`<br><small>مخصوم منه الدفعة المقدمة ${money(fromOrder)}${o?' (طلبية #'+displayNo('orders',o.id)+')':''}</small>`;}
-    if(own>0)ev.push({date:x.date||'',id:+x.id||0,seq:1,kind:'cash',ref:x,label:'سند قبض',doc:'#'+no,details:`مدفوع مع ${isDebtRecord(x)?'المديونية':'عرض سعر #'+no}${x.paymentMethod?' — '+esc(x.paymentMethod):''}`,debit:0,credit:own});
+    if(own>0)ev.push({date:x.date||'',id:+x.id||0,seq:1,kind:'cash',ref:x,label:'سند قبض',doc:'#'+no,details:`مدفوع مع ${isDebtRecord(x)?'المديونية':'فاتورة #'+no}${x.paymentMethod?' — '+esc(x.paymentMethod):''}`,debit:0,credit:own});
   }
   // (2.24.0) الدفعة المقدمة على الطلبية: سند قبض يوم ما اتدفعت (الطلبية نفسها مش عليه لحد ما تتفوتر)
   for(const o of g.ord){
     const cash=orderReceivedCash(o);if(!(cash>0))continue;
     const ono=displayNo('orders',o.id),inv=o.invoiceId?db.invoices.find(x=>String(x.id)===String(o.invoiceId)):null;
-    ev.push({date:o.date||'',id:+o.id||0,seq:0,kind:'orderDeposit',ref:o,label:'سند قبض',doc:'طلبية #'+ono,details:`دفعة مقدمة على الطلبية (${money(+o.total||0)})${o.invoiced?(inv?` — اتسلمت في عرض سعر #${displayNo('invoices',inv.id)}`:' — اتسلمت'):' — لسه ما اتسلمتش'}${o.paymentMethod?' — '+esc(o.paymentMethod):''}`,debit:0,credit:cash});
+    ev.push({date:o.date||'',id:+o.id||0,seq:0,kind:'orderDeposit',ref:o,label:'سند قبض',doc:'طلبية #'+ono,details:`دفعة مقدمة على الطلبية (${money(+o.total||0)})${o.invoiced?(inv?` — اتسلمت في فاتورة #${displayNo('invoices',inv.id)}`:' — اتسلمت'):' — لسه ما اتسلمتش'}${o.paymentMethod?' — '+esc(o.paymentMethod):''}`,debit:0,credit:cash});
   }
   for(const p of g.pay)ev.push({date:p.date||'',id:+p.id||0,seq:0,kind:'payment',ref:p,label:p.advance?'دفعة على الحساب':'سند قبض',doc:'',details:`${esc(p.paymentMethod||'كاش')}${p.note?' — '+esc(p.note):''}`,debit:0,credit:cR2(+p.amount||0)});
   for(const r of g.ret){
-    ev.push({date:r.date||'',id:+r.id||0,seq:0,kind:'return',ref:r,label:'مرتجع مبيعات',doc:r.invoiceId?'عرض سعر #'+displayNo('invoices',r.invoiceId):'',details:`${esc(r.productName||'')} × ${r.quantity||0}${+r.creditUsed>0?`<br><small>منه ${money(r.creditUsed)} اتحط دفعة مقدمة لطلبية</small>`:''}`,debit:0,credit:cR2(+r.netAmount||0)});
+    ev.push({date:r.date||'',id:+r.id||0,seq:0,kind:'return',ref:r,label:'مرتجع مبيعات',doc:r.invoiceId?'فاتورة #'+displayNo('invoices',r.invoiceId):'',details:`${esc(r.productName||'')} × ${r.quantity||0}${+r.creditUsed>0?`<br><small>منه ${money(r.creditUsed)} اتحط دفعة مقدمة لطلبية</small>`:''}`,debit:0,credit:cR2(+r.netAmount||0)});
     if(r.paid&&+r.refundAmount>0)ev.push({date:r.date||'',id:+r.id||0,seq:1,kind:'refund',ref:r,label:'رد نقدية للعميل',doc:'',details:`قيمة المرتجع اترد له نقدًا`,debit:cR2(+r.refundAmount),credit:0});
   }
   return ev.sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.id-b.id||a.seq-b.seq);
@@ -3316,7 +3354,7 @@ function runDaftarTests(){
     db.customerReturns=[{id:93,customer:'ف',invoiceId:92,itemIndex:0,productName:'ب',quantity:1,netAmount:300,appliedToDebt:200,paid:true,refundAmount:100,creditAmount:0,creditUsed:0,date:'2026-06-04'}];
     const st28=customerStatementData('ف'),d90=invoiceDue(db.invoices[0]),d92=invoiceDue(db.invoices[1]);
     daftarAssertEqual([customerBalance('ف'),legacyCustomerBalance('ف'),d90.paid,d90.remaining,d92.remaining,st28.balance,st28.rows.map(r=>r.label)],
-      [0,0,1000,0,0,0,['عرض سعر','سند قبض','سند قبض','عرض سعر','مرتجع مبيعات','رد نقدية للعميل']],'(2.21.0) المتبقي من الحركات وكل حركة في سطر في الكشف',results);
+      [0,0,1000,0,0,0,['فاتورة','سند قبض','سند قبض','فاتورة','مرتجع مبيعات','رد نقدية للعميل']],'(2.21.0) المتبقي من الحركات وكل حركة في سطر في الكشف',results);
     // 29) (2.21.0) «الباقي» المتخزن غلط (بيانات قديمة): الحساب الجديد من الحركات، والقديم بيبان مختلف في «فحص البيانات»
     db=structuredClone(initial);
     db.invoices=[{id:95,customer:'ص',date:'2026-06-01',total:500,deposit:0,cashDeposit:0,remaining:100,items:[{productName:'أ',quantity:1,unitPrice:500}]}];
@@ -3351,7 +3389,7 @@ function runDaftarTests(){
     db.customerPayments=[{id:502,customer:'ظ',date:'2026-05-20',amount:400},{id:504,customer:'ظ',date:'2026-06-25',amount:300}];
     const jun=customerStatementData('ظ',{from:'2026-06-01',to:'2026-06-30'}),may=customerStatementData('ظ',{from:'2026-05-01',to:'2026-05-31'}),upTo=customerStatementData('ظ',{to:'2026-05-15'}),all33=customerStatementData('ظ');
     daftarAssertEqual([jun.opening,jun.rows.map(r=>r.label),jun.totalDebit,jun.totalCredit,jun.balance,may.opening,may.balance,upTo.balance,all33.balance,customerBalance('ظ')],
-      [700,['رصيد أول المدة','عرض سعر','سند قبض'],500,300,900,100,700,1100,900,900],'(2.23.0) كشف الحساب بفترة: أول المدة وحركات الفترة وآخر المدة',results);
+      [700,['رصيد أول المدة','فاتورة','سند قبض'],500,300,900,100,700,1100,900,900],'(2.23.0) كشف الحساب بفترة: أول المدة وحركات الفترة وآخر المدة',results);
     // 34) (2.23.0) كشف حساب المصنع: المشتريات دائن والسداد والمرتجع مدين، والرصيد = رصيد حساب المصنع
     db=structuredClone(initial);
     db.factoryOpeningBalance=1000;
@@ -3370,7 +3408,7 @@ function runDaftarTests(){
     db.invoices=[{id:703,customer:'غ',date:'2026-07-19',total:10000,deposit:3000,cashDeposit:0,orderDepositUsed:3000,remaining:7000,creditApplied:2000,items:[{productName:'أ',quantity:10,unitPrice:1000}]}];
     const s35=customerStatementData('غ');
     daftarAssertEqual([...b35,customerBalance('غ'),invoiceDue(db.invoices[0]),s35.rows.map(r=>[r.date,r.label,r.debit,r.credit,r.balance])],
-      [-5000,3000,5000,['2026-07-01 سند قبض 3000','2026-07-03 دفعة على الحساب 2000'],5000,{paid:5000,remaining:5000},[['2026-07-01','سند قبض',0,3000,-3000],['2026-07-03','دفعة على الحساب',0,2000,-5000],['2026-07-19','عرض سعر',10000,0,5000]]],
+      [-5000,3000,5000,['2026-07-01 سند قبض 3000','2026-07-03 دفعة على الحساب 2000'],5000,{paid:5000,remaining:5000},[['2026-07-01','سند قبض',0,3000,-3000],['2026-07-03','دفعة على الحساب',0,2000,-5000],['2026-07-19','فاتورة',10000,0,5000]]],
       '(2.24.0) العربون والدفعة أثناء الطلبية بيظهروا يوم ما اتدفعوا، والفاتورة بتاخدهم',results);
 
     // 25) الخزنة: الرصيد = أول المدة + الداخل − الخارج ± التحويلات، من السجلات اللي عليها حساب بس،
@@ -4333,11 +4371,11 @@ function salesDocContactHtml(){
     `<div class="doc-qrs">${qr(waQr,docIcon('wa'),'واتساب')}${qr(fbQr,docIcon('fb'),'فيسبوك')}</div></div>`;
 }
 // محتوى الفاتورة (kind='invoice') أو عرض السعر (kind='quote') — نفس المحتوى للطباعة
-// ولصورة الواتساب. الفاتورة بتتطبع بعنوان «عرض سعر» و«رقم العرض» (طلب صاحب البرنامج).
+// ولصورة الواتساب. (2.26.0) الفاتورة بتتطبع «فاتورة» و«رقم الفاتورة» (طلب صاحب البرنامج — كانت «عرض سعر» قبل كده).
 function salesDocInnerHtml(kind,x){
   const isInvoice=kind==='invoice';
   const s=printSettings();
-  const meta=[`رقم العرض: #${displayNo(isInvoice?'invoices':'quotes',x.id)}${isInvoice&&x.editedDate?` <small>(معدّلة ${esc(x.editedDate)})</small>`:''}`,`التاريخ: ${esc(x.date||today())}`,`العميل: <strong>${esc(x.customer)||'—'}</strong>`];
+  const meta=[`${isInvoice?'رقم الفاتورة':'رقم العرض'}: #${displayNo(isInvoice?'invoices':'quotes',x.id)}${isInvoice&&x.editedDate?` <small>(معدّلة ${esc(x.editedDate)})</small>`:''}`,`التاريخ: ${esc(x.date||today())}`,`العميل: <strong>${esc(x.customer)||'—'}</strong>`];
   const items=x.items||[];
   // عروض قديمة اتعملت بخيار «بالطن» للعرض كله (نسخة 2.1.4/2.1.5): السعر متسجّل بالعبوة وبيتطبع
   // محسوب بالطن (سعر العبوة ÷ وزنها × 1000). العروض الجديدة بتختار الوحدة لكل صنف (i.unit) تحت.
@@ -4377,7 +4415,7 @@ function salesDocInnerHtml(kind,x){
     const tons=items.reduce((t,i)=>t+(i.unit==='ton'?+i.quantity||0:(+i.quantity||0)*(+i.packageWeight||0)/1000),0);
     totals=`<div class="total">${anyTon&&allW?`إجمالي الكمية: ${daftarWeightFmt.format(tons)} طن<br>`:''}${trLines}إجمالي عرض السعر: ${money(x.total||0)}</div>`+(s.quoteTerms.trim()?`<div class="doc-terms">${esc(s.quoteTerms).replace(/\n/g,'<br>')}</div>`:'');
   }
-  return salesDocHeaderHtml(isInvoice?'عرض سعر':'عرض أسعار',meta)+`<table>${head}${rows}</table>`+totals+salesDocContactHtml();
+  return salesDocHeaderHtml(isInvoice?'فاتورة':'عرض أسعار',meta)+`<table>${head}${rows}</table>`+totals+salesDocContactHtml();
 }
 function printInvoice(id){
   const x=db.invoices.find(i=>String(i.id)===String(id));if(!x)return;
@@ -4681,7 +4719,7 @@ async function shareDocumentWhatsApp(kind,id){
   const customerName=box.dataset.customer||'';
   const phone=normalizeWhatsAppPhone(getCustomerPhone(customerName));
   const isReceipt=kind==='receipt',isRet=kind==='creturn';
-  const docLabel=isReceipt?'إيصال الاستلام':isRet?'إيصال المرتجع':kind==='statement'?'كشف الحساب':kind==='order'?'الطلبية':'عرض السعر';
+  const docLabel=isReceipt?'إيصال الاستلام':isRet?'إيصال المرتجع':kind==='statement'?'كشف الحساب':kind==='order'?'الطلبية':kind==='invoice'?'الفاتورة':'عرض السعر';
   const shareCollection=kind==='order'?'orders':kind==='quote'?'quotes':'invoices';
   const displayId=isReceipt?(box.dataset.date||today()):isRet?box.dataset.no:kind==='statement'?today():displayNo(shareCollection,id);
   box.style.display='none';
@@ -4691,7 +4729,7 @@ async function shareDocumentWhatsApp(kind,id){
     // في المتصفح وجوه Electron على حد سواء).
     daftarToast('جاري تجهيز صورة المستند...');
     const blob=await renderDocumentToImageBlob(box);
-    const fileName=`${isReceipt?'ايصال-استلام':isRet?'مرتجع':kind==='statement'?'كشف-حساب':kind==='order'?'طلبية':'عرض-سعر'}-${displayId}.png`;
+    const fileName=`${isReceipt?'ايصال-استلام':isRet?'مرتجع':kind==='statement'?'كشف-حساب':kind==='order'?'طلبية':kind==='invoice'?'فاتورة':'عرض-سعر'}-${displayId}.png`;
     const caption=isReceipt?`${docLabel} بمبلغ ${box.dataset.amount} بتاريخ ${displayId}`:kind==='statement'?`${docLabel} بتاريخ ${displayId}`:`${docLabel} رقم #${displayId}`;
 
     // 1) جوه Electron: نبعت الصورة الجاهزة لـ Electron نفسه يحطها في حافظة الجهاز
@@ -4822,6 +4860,8 @@ async function convertQuoteToInvoice(id){
       :db.products.filter(p=>(+p.stock||0)>0&&String(p.name||'').trim()===String(it.productName||'').trim()&&(!w||(+p.packageWeight||0)===w)&&(p.customerName||'المخزون العام')==='المخزون العام');
     const usedOf=p=>lines.filter(l=>String(l.productId)===String(p.id)).reduce((s,l)=>s+l.quantity,0);
     candidates=candidates.filter(p=>(+p.stock||0)-usedOf(p)>0);
+    // (2.26.0) صنف كتالوج ليه كود في عرض السعر: أسطر المخزون بنفس الكود الأول (لو مفيش، كل الأسطر زي الأول)
+    if(source!=='inv'&&String(it.sku||'').trim()){const same=candidates.filter(p=>String(p.sku||'').trim()===String(it.sku).trim());if(same.length)candidates=same;}
     const label=`«${it.productName}»${w?` (${weight(w)})`:''}`;
     if(!candidates.length){notes.push(`${label}: مش موجود في المخزون — محتاج طلبية من المصنع.`);continue;}
     let p=candidates[0];
@@ -4859,7 +4899,8 @@ async function convertQuoteToOrder(id){
     const p=(db.factoryItems||[]).find(x=>String(x.id)===String(pid))||(db.factoryItems||[]).find(x=>String(x.name||'').trim()===String(it.productName||'').trim());
     if(!p){notes.push(`«${it.productName}»: مش موجود في كتالوج المصنع دلوقتي (اتحذف؟).`);continue;}
     const w=+it.packageWeight||+p.packageWeight||0,qty=+it.quantity||0,unit=+it.unitPrice||0;
-    lines.push({factoryProductId:p.id,productName:p.name,sku:'',quantity:qty,factoryPrice:catalogUnitPrices(p,w).factory,salePrice:unit,packageWeight:w,packageType:p.packageType||'',batchNo:'',pebble:'',total:qty*unit});
+    const sku=String(it.sku||'').trim();   // (2.26.0) الكود اللي اتكتب في عرض السعر بيتنقل للطلبية
+    lines.push({factoryProductId:p.id,productName:p.name,sku,quantity:qty,factoryPrice:catalogUnitPrices(p,w,sku).factory,salePrice:unit,packageWeight:w,packageType:p.packageType||'',batchNo:'',pebble:'',total:qty*unit});
   }
   if(!lines.length)return daftarAlert(`مفيش أصناف من كتالوج المصنع في عرض السعر ده.\n${notes.join('\n')}`);
   orderCart=lines;setOrderEditMode(null);
@@ -8119,7 +8160,21 @@ function mergeTombstones(localT,cloudT){
 // نفسه ليه updatedAt أحدث فعليًا من وقت الحذف (يعني اترجّع عمدًا بعد كده، زي
 // استعادة نسخة احتياطية قديمة بعد "مسح جميع البيانات")، وقتها بيفضل موجود
 // عشان الاستعادة الصريحة من المستخدم ميضيعش تاني في أول مزامنة سحابية.
-function mergeCollection(localArr,cloudArr,tombstones){
+// (2.26.0) الترحيل للمخزون مبيرجعش لورا: جهاز تاني كان معاه نسخة قديمة من الطلبية (قبل الترحيل) وعدّل فيها
+// (مثلاً حالة المصنع اتحدّثت عليها) كان بياخد وقت تعديل أحدث فيكسب، والطلبية ترجع «لسه ما اترحّلتش» وبضاعتها
+// في المخزون — فتبان في الطلبيات وممكن تترحّل تاني وتدخل المخزون مرتين. دلوقتي الأحدث بيكسب زي ما هو، بس
+// بيانات الترحيل (ومعاها تقسيم «ترحيل جزء») بتتاخد من النسخة اللي اترحّلت.
+const ORDER_RECEIVE_FIELDS=['received','receivedDate','receivedProductIds','receivedProductId','receivedLines','transportIn','transportExtraId','arrivalMsgSent'];
+const ORDER_SPLIT_FIELDS=['splitTo','items','total','deposit','cashDeposit','creditUsed','remaining','quantity','productName','factoryProductId','sku','factoryPrice','salePrice','unitPrice','packageWeight','batchNo','pebble'];
+function keepOrderReceipt(win,lose){
+  if(!win||!lose||win.received||!lose.received)return win;
+  const out={...win};
+  for(const k of ORDER_RECEIVE_FIELDS)if(lose[k]!==undefined)out[k]=lose[k];
+  if(lose.splitTo&&!win.splitTo)for(const k of ORDER_SPLIT_FIELDS)if(lose[k]!==undefined)out[k]=lose[k];
+  return out;
+}
+function mergeCollection(localArr,cloudArr,tombstones,key){
+  const isOrders=key==='orders';
   const map=new Map();
   for(const item of (cloudArr||[]))if(item&&item.id!==undefined)map.set(String(item.id),item);
   for(const item of (localArr||[])){
@@ -8130,9 +8185,13 @@ function mergeCollection(localArr,cloudArr,tombstones){
       const localTime=item.updatedAt?Date.parse(item.updatedAt):NaN;
       const cloudTime=cloudItem.updatedAt?Date.parse(cloudItem.updatedAt):NaN;
       const localKnown=!isNaN(localTime),cloudKnown=!isNaN(cloudTime);
-      if(localKnown&&cloudKnown&&cloudTime>localTime)continue; // نسخة السحابة أحدث فعلاً (اتعدلت على جهاز تاني بعد آخر تعديل هنا)
-      if(!localKnown&&cloudKnown)continue; // العنصر ده اتعدل على جهاز تاني وليه وقت تعديل معروف، وإحنا هنا لسه ما لمسناهوش
+      if((localKnown&&cloudKnown&&cloudTime>localTime)||(!localKnown&&cloudKnown)){ // نسخة السحابة أحدث فعلاً (اتعدلت على جهاز تاني بعد آخر تعديل هنا، أو إحنا هنا لسه ما لمسناهوش)
+        if(isOrders)map.set(key,keepOrderReceipt(cloudItem,item));
+        continue;
+      }
       // غير كده (نسخة الجهاز الحالي أحدث، أو مفيش وقت تعديل معروف للاتنين) نفضّل النسخة المحلية كالمعتاد
+      map.set(key,isOrders?keepOrderReceipt(item,cloudItem):item);
+      continue;
     }
     map.set(key,item);
   }
@@ -8183,7 +8242,7 @@ function mergeDb(local,cloud){
   cloud=normalizeDb(cloud?structuredClone(cloud):structuredClone(initial));
   const deletedIds=mergeTombstones(local.deletedIds,cloud.deletedIds);
   const result=structuredClone(initial);
-  for(const key of DAFTAR_LIST_KEYS)result[key]=mergeCollection(local[key],cloud[key],deletedIds[key]);
+  for(const key of DAFTAR_LIST_KEYS)result[key]=mergeCollection(local[key],cloud[key],deletedIds[key],key);
   const customerData=mergeCustomerDataMaps(local.customerBalances,local.customerPhones,local.customerDataUpdatedAt,cloud.customerBalances,cloud.customerPhones,cloud.customerDataUpdatedAt,local.customerReps,cloud.customerReps,local.repRates,cloud.repRates);
   result.customerBalances=customerData.balances;
   result.customerPhones=customerData.phones;
@@ -8939,7 +8998,7 @@ function runDataCheck(){
   for(const n of names){
     const nb=cR2(bals.get(n)||0),ob=cR2(legacyCustomerBalance(n)-(depByC.get(n)||0));if(Math.abs(nb-ob)<0.01)continue;
     const why=[];
-    for(const x of db.invoices.filter(i=>i.customer===n)){if(x.remaining==null)continue;const calc=cR2(Math.max(0,(+x.total||0)-invoiceOwnPaid(x)));if(Math.abs(calc-(+x.remaining||0))>=0.01)why.push(`${isDebtRecord(x)?'مديونية':'عرض سعر #'+displayNo('invoices',x.id)} (${x.date||''}): «الباقي» المتخزن ${money(x.remaining)} لكن قيمتها ${money(x.total)} − اللي اتسدد فيها ${money(invoiceOwnPaid(x))} = ${money(calc)}`);}
+    for(const x of db.invoices.filter(i=>i.customer===n)){if(x.remaining==null)continue;const calc=cR2(Math.max(0,(+x.total||0)-invoiceOwnPaid(x)));if(Math.abs(calc-(+x.remaining||0))>=0.01)why.push(`${isDebtRecord(x)?'مديونية':'فاتورة #'+displayNo('invoices',x.id)} (${x.date||''}): «الباقي» المتخزن ${money(x.remaining)} لكن قيمتها ${money(x.total)} − اللي اتسدد فيها ${money(invoiceOwnPaid(x))} = ${money(calc)}`);}
     for(const r of db.customerReturns.filter(x=>x.customer===n)){const parts=cR2((+r.appliedToDebt||0)+(r.paid?(+r.refundAmount||0):(+r.creditAmount||0)));if(Math.abs(parts-(+r.netAmount||0))>=0.01)why.push(`مرتجع «${r.productName||''}» (${r.date||''}): صافي قيمته ${money(r.netAmount||0)} لكن متسجل منه ${money(parts)}`);}
     add('warn',`«${n}»: الرصيد من الحركات ${balText2(nb)} — الحساب القديم كان ${balText2(ob)} (فرق ${money(Math.abs(nb-ob))})`,
       `من 2.21.0 الرصيد بيتحسب من الحركات نفسها في كل حتة (ملف العميل وكشف الحساب والأرصدة). راجع كشف حسابه وصحّح لو لازم (مديونية أو سند قبض بملاحظة «تصحيح»).${why.length?' • '+why.slice(0,6).join(' • '):''}`,goCustomer(n));
@@ -9265,12 +9324,14 @@ if(!window.daftarElectron&&/^https?:$/.test(location.protocol)){
 //   كل صنف بيتربط بصنف من قائمة أسعار المصنع (الاختيار بيتحفظ على صنف الكتالوج للمرة الجاية)، وسعر المصنع للصنف بيبقى سعر القائمة.
 // - أول ما البرنامج يفتح وكل 3 دقايق (وزرار «🔄 حدّث دلوقتي»): بيجيب من المصنع الباتشات اللي اتحطت لكل صنف (السطر بيتقسم
 //   لو أكتر من باتش)، حالة الطلبية، رقم إذن تسليم البضاعة، وفواتير المصنع ← «حساب المصنع» (قيد لكل فاتورة، وبيتعدّل لو الفاتورة اتعدّلت).
-// - الطلبية اللي اتبعتت: الترحيل للمخزون مبيسجلش قيد في حساب المصنع (فاتورة المصنع بتيجي بدل كده)، ومبتتعدّلش ولا تتلغي من هنا
-//   (من المصنع) — إلا لو المصنع رفضها أو لغاها.
+// - الطلبية اللي اتبعتت: الترحيل للمخزون مبيسجلش قيد في حساب المصنع (فاتورة المصنع بتيجي بدل كده)، والتعديل والإلغاء بيروحوا
+//   للمصنع الأول («✏️ تعديل» تحت) — إلا لو المصنع رفضها أو لغاها.
 // - «📦 الجاهز في المصنع» (2.7.0 — من «تسجيل طلبية» أو صفحة الربط): الباتشات الجاهزة باسم المصنع أو باسم الفرع ← طلبية من الجاهز
 //   على طول، كل سطر محجوز في المصنع من باتشه (مبيتصنعش ومبيتباعش لحد تاني).
 // - «➕ زيادة على الطلبية» (2.10.0 — من ⋮): الطلبية اللي اتبعتت ولسه مخلصتش — زيادة كمية صنف فيها على نفس الطلب في المصنع ونفس السعر،
 //   والباتش اللي لسه بيتعمل ومتبعتش «جاري التنفيذ» بيكبر لوحده بنفس رقمه (دفتر اميك sql/037). الكمية هنا بتزيد لما المصنع يسجّلها.
+// - «✏️ تعديل» (2.26.0 — دفتر اميك sql/066) للطلبية اللي اتبعتت ولسه مخلصتش، لكل صنف لوحده: اللي المصنع مبدأش فيه يتغيّر عدده وكوده
+//   وحصوته أو يتشال، واللي بدأ فيه 🔒 كمالة بس، وصنف جديد بسعر القائمة، و«🚫 الغي الطلبية» لو مفيش حاجة اتبدأت.
 // الدخول متخزن على الجهاز ده بس (مش بيتزامن). الطلبيات وبيانات المصنع اللي عليها بتتزامن عادي مع باقي البيانات.
 const FACTORY_LINK_URL='https://lrpdkdrenfagfhfdndlx.supabase.co';
 const FACTORY_LINK_KEY='sb_publishable_OUVANQN7w2LyoWSC2o20iw_7IAOtmFm';
@@ -9350,7 +9411,11 @@ function factoryNoteHtml(o){
   const adds=f.adds||[],wait=adds.filter(a=>a.state==='sending'),lastAdd=adds[adds.length-1];
   const addNote=wait.length?`<br><small class="factory-link-note">⏳ زيادة قيد الإرسال للمصنع (${wait.map(a=>esc(factoryAddText(a))).join('، ')})</small>`
     :lastAdd&&lastAdd.state==='error'?`<br><small class="factory-link-note bad">⚠️ المصنع مقبلش الزيادة (${esc(factoryAddText(lastAdd))}): ${esc(lastAdd.error||'')}</small>`:'';
-  return `<br><small class="factory-link-note${st==='error'||st==='cancelled'?' bad':''}">${FACTORY_STAGE_LABEL[st]||''}${f.track&&st!=='cancelled'?` (${esc(f.track)})`:''}${f.number?` — طلب ${esc(f.number)}`:''}${(f.exits||[]).length?` — إذن تسليم بضاعة ${f.exits.map(esc).join('، ')}`:''}${st==='error'&&f.error?`: ${esc(f.error)}`:''}${st==='cancelled'&&f.reason?`: ${esc(f.reason)}`:''}</small>${addNote}`;
+  // (2.26.0) التعديل/الإلغاء اللي لسه موصلش المصنع، أو آخر واحد المصنع مقبلوش (بالسبب)
+  const edits=f.edits||[],lastEdit=edits[edits.length-1];
+  const editNote=edits.some(e=>e.state==='sending')?`<br><small class="factory-link-note">⏳ ${edits.some(e=>e.state==='sending'&&e.cancel)?'إلغاء':'تعديل'} قيد الإرسال للمصنع</small>`
+    :lastEdit&&lastEdit.state==='error'?`<br><small class="factory-link-note bad">⚠️ المصنع مقبلش ${lastEdit.cancel?'الإلغاء':'التعديل'}: ${esc(lastEdit.error||'')}</small>`:'';
+  return `<br><small class="factory-link-note${st==='error'||st==='cancelled'?' bad':''}">${FACTORY_STAGE_LABEL[st]||''}${f.track&&st!=='cancelled'?` (${esc(f.track)})`:''}${f.number?` — طلب ${esc(f.number)}`:''}${(f.exits||[]).length?` — إذن تسليم بضاعة ${f.exits.map(esc).join('، ')}`:''}${st==='error'&&f.error?`: ${esc(f.error)}`:''}${st==='cancelled'&&f.reason?`: ${esc(f.reason)}`:''}</small>${addNote}${editNote}`;
 }
 const factoryAddText=a=>(a.lines||[]).map(l=>`${l.name||''} ⁦+${l.n}⁩`).join('، ');
 // المرحلة من بيانات المصنع: اتلغى / اتقفل / خرج كله / خرج جزء / جاهز / بيتصنع / مستني
@@ -9401,6 +9466,13 @@ async function factoryLinkResendPending(){
       try{const r=await flRpc('branch_link_submit',{p_uid:a.uid,p_kind:'branch_order_add',p_payload:a.payload});a.submitted=true;if(r.delivered){a.state='in';delete a.payload;}changed=true;}
       catch(e){if(e.network||e.unset)throw e;Object.assign(a,{state:'error',error:e.message});delete a.payload;changed=true;}
     }
+    // (2.26.0) التعديلات / الإلغاء
+    for(const x of f.edits||[]){
+      if(x.state!=='sending'||!x.payload||x.submitted)continue;
+      try{const r=await flRpc('branch_link_submit',{p_uid:x.uid,p_kind:'branch_order_edit',p_payload:x.payload});x.submitted=true;
+        if(r.delivered){x.state='in';delete x.payload;applyFactoryEditLocal(factoryGroupOf(o),x);}changed=true;}
+      catch(e){if(e.network||e.unset){if(changed)save();throw e;}Object.assign(x,{state:'error',error:e.message});delete x.payload;changed=true;}
+    }
   }
   // (2.13.0) دفعات اتبعتت لخزنة الشركة والنت قطع قبل ما توصل
   for(const x of db.factoryLedger){
@@ -9434,6 +9506,13 @@ function applyFactoryState(res){
         const ai=inbox.get(String(a.uid));if(!ai)continue;
         if(ai.error&&!ai.delivered&&a.state!=='error'){Object.assign(a,{state:'error',error:ai.error});delete a.payload;}
         else if(ai.delivered&&a.state!=='in'){a.state='in';delete a.payload;delete a.error;}
+      }
+      // (2.26.0) التعديلات: اتسجلت في المصنع (← الطلبية هنا بتتعدّل) ولا مقبلهاش (بالسبب)
+      for(const x of f.edits||[]){
+        const xi=inbox.get(String(x.uid));
+        if(xi&&xi.error&&!xi.delivered&&x.state!=='error'){Object.assign(x,{state:'error',error:xi.error});delete x.payload;}
+        else if(xi&&xi.delivered&&x.state!=='in'){x.state='in';delete x.payload;delete x.error;}
+        if(x.state==='in'&&!x.applied)applyFactoryEditLocal(list,x);
       }
       if(JSON.stringify(f)!==before)changed=true;
     }
@@ -9587,7 +9666,7 @@ async function openSendToFactory(id){
   const box=document.createElement('div');box.id='daftarFactorySendModal';
   const optHtml=sel=>`<option value="">— اختار صنف المصنع —</option>${opts.map(x=>`<option value="${esc(x.v)}"${x.v===sel?' selected':''}>${esc(x.label)}</option>`).join('')}`;
   box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card" style="max-width:900px"><div class="settlement-title"><div><small>📤 ابعت للمصنع${flStore()?.branch?.name?` — ${esc(flStore().branch.name)}`:''}</small><h3>طلبية #${displayNo('orders',o.id)} — ${esc(customer)}</h3></div><button type="button" class="settlement-close" data-close>×</button></div>
-    <div style="line-height:1.8;margin-bottom:8px">الطلبية هتتسجل في المصنع «طلب» معتمد باسم <strong>${esc(customer)}</strong> بأسعار القائمة. اختار لكل صنف صنفه في قائمة أسعار المصنع (الاختيار بيتحفظ للمرة الجاية)، وسعر المصنع للصنف عندك هيبقى سعر القائمة. بعد الإرسال الطلبية بتتعدّل أو تتلغي من المصنع بس.</div>
+    <div style="line-height:1.8;margin-bottom:8px">الطلبية هتتسجل في المصنع «طلب» معتمد باسم <strong>${esc(customer)}</strong> بأسعار القائمة. اختار لكل صنف صنفه في قائمة أسعار المصنع (الاختيار بيتحفظ للمرة الجاية)، وسعر المصنع للصنف عندك هيبقى سعر القائمة. بعد الإرسال التعديل والإلغاء بيروحوا للمصنع (⋮ ← «✏️ تعديل») — والصنف اللي المصنع بدأ فيه كمالة بس.</div>
     ${table(['الصنف عندك','الكمية','صنف المصنع','سعر القائمة','الإجمالي'],items.map((it,i)=>`<tr><td><strong>${esc(it.productName)}</strong>${it.sku?` <small>(${esc(it.sku)})</small>`:''}</td><td>${+it.quantity} عبوة${+it.packageWeight?`<br><small>${flNum(it.packageWeight)} كجم</small>`:''}</td><td><select class="fl-opt" data-i="${i}" style="width:100%;min-width:170px">${optHtml(guessFactoryOption(it,opts))}</select><small class="fl-chosen" data-i="${i}"></small></td><td class="fl-price" data-i="${i}">—</td><td class="fl-total" data-i="${i}">—</td></tr>`))}
     <label style="margin-top:10px">ملاحظة للمصنع (اختياري)<input id="flSendNote" maxlength="300" autocomplete="off"></label>
     <div class="notice" id="flSendSum" style="margin-top:10px"></div>
@@ -9706,6 +9785,231 @@ async function openFactoryIncrease(id){
       if(err&&!err.network)return daftarAlert(`المصنع مقبلش الزيادة:\n${err.message}`);
       if(err)return daftarAlert('مفيش نت دلوقتي — الزيادة متسجلة إنها هتتبعت، وهتتبعت لوحدها أول ما النت يرجع (مش هتتكرر).');
       daftarToast(r.delivered?'✅ الزيادة اتسجلت في المصنع':'✅ الزيادة اتبعتت — هتتسجل في المصنع أول ما سيرفر المصنع يتصل');
+      await factoryLinkPull({quiet:true});
+    }finally{btn.disabled=false;}
+  };
+}
+
+// ---------- (2.26.0) «✏️ تعديل الطلبية» بعد ما اتبعتت للمصنع (دفتر اميك sql/066) — لكل صنف لوحده:
+// الصنف اللي المصنع لسه مبدأش فيه (مفيش باتش ولا حجز من الجاهز ولا اتسلّم منه): العدد زيادة أو نقص، الكود، الحصوة، أو يتشال.
+// اللي بدأ فيه 🔒: كمالة بس (والباتش اللي لسه بيتعمل ومتبعتش «جاري التنفيذ» بيكبر لوحده). صنف جديد على نفس الطلب بسعر القائمة.
+// و«🚫 الغي الطلبية» لو مفيش ولا صنف اتبدأ. التعديل بيتسجل في المصنع على طول، والطلبية هنا بتتعدّل أول ما المصنع يسجّله
+// (من غير نت: بيتبعت لوحده بعدين ومبيتكررش). المصنع هو اللي بيحكم — لو حاجة اتغيّرت هناك بيرجع السبب.
+function factoryEditable(o){return !!o&&!o.received&&!o.invoiced&&o.factory?.state==='in'&&FACTORY_ADD_STAGES.includes(factoryStageOf(o));}
+const factoryGroupOf=o=>db.orders.filter(x=>String(x.factory?.uid)===String(o.factory?.uid));
+// سعر القائمة بالطن ← لو فيه عبوة بنفس الوزن في القائمة بتتبعت بيها وبسعرها (زي «📤 ابعت للمصنع»)
+const flEffOpt=(opts,opt,w)=>opt&&opt.unit==='ton'&&+w>0?(opts.find(x=>x.pid===opt.pid&&x.unit==='package'&&Math.abs(x.weight-(+w))<1e-6)||opt):opt;
+// التعديل اتسجل في المصنع ← الطلبية اللي لسه ما اترحّلتش هنا: اللي اتشال بيتشال، العدد/الكود/الحصوة زي التعديل، والجديد بيتضاف
+// (الكمالة على الصنف اللي المصنع بدأ فيه بتيجي من كميات المصنع — applyFactoryQuantities). الإلغاء: المرحلة «ملغاة» بتيجي من المصنع.
+function applyFactoryEditLocal(list,x){
+  if(!x||x.applied)return false;
+  x.applied=true;
+  if(x.cancel)return true;
+  const open=list.find(o=>!o.received&&!o.invoiced);
+  if(!open)return true;
+  if(!open.items?.length)open.items=orderItemsOf(open).map(i=>({...i}));
+  const keep=new Set((x.lines||[]).map(l=>l.key));
+  let items=open.items.filter(it=>!it.flk||keep.has(it.flk));
+  for(const l of x.lines||[]){
+    const own=items.filter(it=>it.flk===l.key);
+    if(l.isNew){if(!own.length&&l.item)items.push({...l.item});continue;}
+    if(!own.length)continue;
+    own.forEach(it=>{it.sku=l.sku||'';it.pebble=l.pebble||'';});
+    if(l.locked)continue;
+    const other=list.filter(o=>o!==open).flatMap(o=>(o.items||[]).filter(it=>it.flk===l.key)).reduce((s,it)=>s+(+it.quantity||0),0);
+    const want=Math.max(0,(+l.n||0)-other);
+    own[0].quantity=want;
+    items=items.filter(it=>it.flk!==l.key||(it===own[0]&&want>0));
+  }
+  if(!items.length)return true;
+  open.items=items;
+  const price=it=>+(it.salePrice??it.unitPrice)||0;
+  for(const it of open.items)it.total=(+it.quantity||0)*price(it);
+  open.total=open.items.reduce((s,it)=>s+Math.max(0,(+it.quantity||0)-(+it.movedQty||0)-(+it.invoicedQty||0))*price(it),0);
+  const f0=open.items[0];
+  Object.assign(open,{productName:f0.productName,factoryProductId:f0.factoryProductId,salePrice:f0.salePrice,unitPrice:f0.salePrice,sku:f0.sku,batchNo:f0.batchNo,pebble:f0.pebble||'',quantity:f0.quantity});
+  // الدفعة المقدمة بقت أكبر من قيمة الطلبية: الزيادة بتبقى رصيد للعميل (زي تعديل الطلبية المترحّلة)
+  const paid=Math.max(0,(+open.deposit||0)-(+open.depositUsed||0)),excess=Math.max(0,paid-open.total);
+  if(excess>0.005&&open.customer){open.deposit=(+open.deposit||0)-excess;if(open.cashDeposit!=null)open.cashDeposit=Math.max(0,(+open.cashDeposit||0)-excess);
+    addCustomerAdvance(open.customer,excess,today(),`زيادة دفعة مقدمة طلبية #${displayNo('orders',open.id)} بعد تعديلها في المصنع`,undefined,open.accountId);}
+  open.remaining=orderOutstanding(open);open.editedDate=today();
+  return true;
+}
+// يبعت التعديل (أو الإلغاء) ويسجّل حالته على الطلبية ← {r, err}
+async function factorySubmitEdit(o,x){
+  o.factory.edits=[...(o.factory.edits||[]),x];
+  save();
+  let r=null,err=null;
+  try{r=await flRpc('branch_link_submit',{p_uid:x.uid,p_kind:'branch_order_edit',p_payload:x.payload});}catch(ex){err=ex;}
+  if(err&&!err.network){Object.assign(x,{state:'error',error:err.message});delete x.payload;}
+  else if(r){x.submitted=true;if(r.delivered){x.state='in';delete x.payload;applyFactoryEditLocal(factoryGroupOf(o),x);}}
+  save();scheduleRender();if(o.customer)refreshOpenCustomerProfile(o.customer);
+  return {r,err};
+}
+// بيانات الطلبية من المصنع (بعد ما تتحدّث) ← fo، أو رسالة السبب
+async function factoryEditPrecheck(o,what){
+  if(!factoryLinkOn())return {msg:'ربط المصنع مش متجهز على الجهاز ده.\nادخل الأول من «الإعدادات ← 🏭 ربط المصنع».'};
+  if((o.factory.edits||[]).some(x=>x.state==='sending'))return {msg:`فيه ${o.factory.edits.some(x=>x.state==='sending'&&x.cancel)?'إلغاء':'تعديل'} على الطلبية دي لسه موصلش المصنع — بيتبعت لوحده أول ما النت يرجع. استنى لما يوصل وبعدين ${what} تاني.`};
+  if(!factoryEditable(o))return {msg:`مينفعش ${what} الطلبية دي دلوقتي (${FACTORY_STAGE_LABEL[factoryStageOf(o)]||'مش في المصنع'}).`};
+  await factoryLinkPull({quiet:true});
+  const st=factoryLinkState?.state,fo=(st?.orders||[]).find(x=>String(x.uid)===String(o.factory.uid));
+  if(!fo)return {msg:flStore()?.lastError||'بيانات الطلبية دي لسه موصلتش من المصنع (أو سيرفر المصنع مش متصل) — جرّب تاني بعد شوية.'};
+  if(!factoryEditable(o))return {msg:`الطلبية دي حالتها اتغيّرت في المصنع (${FACTORY_STAGE_LABEL[factoryStageOf(o)]||''}) — مينفعش ${what}ها.`};
+  return {st,fo};
+}
+const factoryOrderStarted=(fo,list)=>(fo.lines||[]).some(l=>l.locked??(l.batches||[]).length>0)
+  ||(fo.invoices||[]).some(i=>i.status==='pending'||i.status==='approved')||list.some(x=>x.received||x.invoiced);
+// «🚫 الغي الطلبية» في المصنع ← بعد ما المصنع يلغيها: المسح هنا زي أي طلبية (الدفعة المقدمة بتتسأل عنها)
+async function cancelFactoryOrder(id,reason){
+  const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return daftarAlert('لم يتم العثور على الطلبية.');
+  const pc=await factoryEditPrecheck(o,'تلغي');if(pc.msg)return daftarAlert(pc.msg);
+  if(factoryOrderStarted(pc.fo,factoryGroupOf(o)))return daftarAlert(`الطلبية دي المصنع بدأ فيها (صنف اتعمله باتش أو اتحجز أو اتسلّم منه) — مينفعش تتلغي كلها.\nتقدر تشيل الأصناف اللي لسه متبدأتش من «✏️ تعديل».`);
+  if(!await daftarConfirm(`تلغي الطلبية #${displayNo('orders',o.id)} في المصنع (طلب ${pc.fo.number||''})؟\nالمصنع هيوقّفها على طول، وبعدها تتمسح من هنا.`))return;
+  const x={uid:crypto.randomUUID(),at:new Date().toISOString(),state:'sending',cancel:true,reason:reason||'',
+    payload:{order_uid:o.factory.uid,ext_ref:String(displayNo('orders',o.id)),phone_at:new Date().toISOString(),cancel:true,reason:reason||null}};
+  const {r,err}=await factorySubmitEdit(o,x);
+  if(err&&!err.network)return daftarAlert(`المصنع مقبلش الإلغاء:\n${err.message}`);
+  if(err)return daftarAlert('مفيش نت دلوقتي — الإلغاء متسجل إنه هيتبعت، وهيتبعت لوحده أول ما النت يرجع. لما المصنع يسجّله الطلبية هتبان «🚫 ملغاة من المصنع» وتقدر تمسحها من هنا.');
+  if(!r.delivered)return daftarAlert('الإلغاء اتبعت — هيتسجل في المصنع أول ما سيرفر المصنع يتصل. لما يتسجل الطلبية هتبان «🚫 ملغاة من المصنع» وتقدر تمسحها من هنا (⋮ ← «🗑️ إلغاء/مسح الطلبية»).');
+  await factoryLinkPull({quiet:true});
+  if(factoryStageOf(o)==='cancelled')return cancelOrder(o.id);
+  daftarToast('✅ الطلبية اتلغت في المصنع');
+}
+async function openFactoryOrderEdit(id){
+  const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return daftarAlert('لم يتم العثور على الطلبية.');
+  const pc=await factoryEditPrecheck(o,'تعدّل');if(pc.msg)return daftarAlert(pc.msg);
+  const {st,fo}=pc,list=factoryGroupOf(o),opts=factoryPriceOptions(st.products);
+  const rows=(fo.lines||[]).filter(l=>l.key).map(l=>{
+    const mine=list.flatMap(x=>(x.items||[]).filter(it=>it.flk===l.key)),t=mine[0]||{};
+    const pw=+t.packageWeight||(l.unit==='package'?+l.weight:0)||0;
+    const now=l.unit==='ton'?(pw>0?Math.round((+l.kg||0)/pw):0):Math.round(+l.count||0);
+    const other=list.filter(x=>x.received||x.invoiced).flatMap(x=>(x.items||[]).filter(it=>it.flk===l.key)).reduce((s,it)=>s+(+it.quantity||0),0);
+    // (سطر بالطن من غير وزن عبوة عندك: مبيتعدّلش من هنا — بيتبعت زي ما هو)
+    const fixed=l.unit==='ton'&&!(pw>0),locked=!!(l.locked??(l.batches||[]).length>0)||fixed;
+    return {key:l.key,unit:l.unit,pw,kg:+l.kg||0,now,other,locked,fixed,name:t.productName||l.item||'',code:l.code||'',pebble:l.pebble||'',type:l.type||t.packageType||'',
+      price:+l.price||0,batches:(l.batches||[]).map(b=>b.number).filter(Boolean)};
+  });
+  if(!rows.length)return daftarAlert('أصناف الطلبية دي مش متربطة بسطور المصنع — كلّم المصنع.');
+  const keyNo=k=>+(String(k||'').match(/^L(\d+)$/)?.[1]||0);
+  let nextKey=Math.max(0,...rows.map(r=>keyNo(r.key)),...list.flatMap(x=>(x.items||[]).map(it=>keyNo(it.flk))),
+    ...list.flatMap(x=>(x.factory?.edits||[]).flatMap(e=>(e.lines||[]).map(l=>keyNo(l.key)))))+1;
+  const canCancel=!factoryOrderStarted(fo,list);
+  const catOpts=`<option value="">— صنف من الكتالوج —</option>${(db.factoryItems||[]).map(c=>`<option value="${esc(c.id)}">${esc(c.name)}${+c.packageWeight?` (${flNum(c.packageWeight)} كجم)`:''}</option>`).join('')}`;
+  const facOpts=sel=>`<option value="">— صنف المصنع —</option>${opts.map(x=>`<option value="${esc(x.v)}"${x.v===sel?' selected':''}>${esc(x.label)}</option>`).join('')}`;
+  let old=document.getElementById('daftarFactoryEditModal');if(old)old.remove();
+  const box=document.createElement('div');box.id='daftarFactoryEditModal';
+  const rowHtml=(r,i)=>`<tr data-row="${i}"${r.locked?' class="fle-locked"':''}><td><strong>${esc(r.name)}</strong>${r.type?`<br><small>${esc(r.type)}${r.pw?` ${flNum(r.pw)} كجم`:''}</small>`:''}${r.batches.length?`<br><small>باتش ${r.batches.map(esc).join('، ')}</small>`:''}${r.locked?'<br><small class="factory-link-note">🔒 المصنع بدأ فيه — كمالة بس</small>':''}</td>
+    <td>${r.now}</td>
+    <td><input type="number" class="fle-qty" data-i="${i}" min="${r.locked?r.now:Math.max(1,r.other)}" step="1" value="${r.now}" style="width:100%;min-width:70px;max-width:110px" aria-label="عدد ${esc(r.name)}"${r.fixed?' disabled':''}></td>
+    <td>${r.locked?(r.code?`<bdi>${esc(r.code)}</bdi>`:'—'):`<input class="fle-code" data-i="${i}" value="${esc(r.code)}" placeholder="الكود" list="allSkuList" autocomplete="off" onfocus="fillSkuDatalist('allSkuList')" style="width:100%;min-width:70px;max-width:120px" aria-label="كود ${esc(r.name)}">`}</td>
+    <td>${r.locked?esc(r.pebble||'بدون'):`<select class="fle-pebble" data-i="${i}" style="width:100%;min-width:76px" aria-label="حصوة ${esc(r.name)}">${pebbleOptionsHtml(r.pebble)}</select>`}</td>
+    <td>${r.locked||r.other>0?'':`<label class="fle-rm-label" style="display:flex;gap:4px;align-items:center;white-space:nowrap;margin:0"><input type="checkbox" class="fle-rm" data-i="${i}"> شيل</label>`}</td></tr>`;
+  box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card" style="max-width:980px"><div class="settlement-title"><div><small>✏️ تعديل الطلبية في المصنع — ${esc(fo.number||'')}</small><h3>طلبية #${displayNo('orders',o.id)} — ${esc(o.customer||'المخزون العام')}</h3></div><button type="button" class="settlement-close" data-close>×</button></div>
+    <div style="line-height:1.8;margin-bottom:8px">الصنف اللي المصنع لسه مبدأش فيه تقدر تغيّر عدده (زيادة أو نقص) وكوده وحصوته أو تشيله. اللي عليه 🔒 المصنع بدأ فيه (اتعمله باتش أو اتحجز أو اتسلّم منه): <strong>كمالة بس</strong> — والباتش اللي لسه بيتعمل بيكبر لوحده. والصنف الجديد بسعر قائمة المصنع. التعديل بيتسجل في المصنع على طول، والطلبية هنا بتتعدّل أول ما المصنع يسجّله.</div>
+    ${table(['الصنف','دلوقتي','العدد بعد التعديل','الكود','الحصوة',''],rows.map(rowHtml))}
+    <h4 style="margin:12px 0 6px">➕ أصناف جديدة على نفس الطلبية</h4>
+    <div id="fleNewWrap"></div>
+    <button type="button" class="secondary-btn" id="fleAddNew" style="margin-top:6px">➕ صنف جديد</button>
+    <label style="margin-top:10px">سبب التعديل (اختياري — بيوصل المصنع)<input id="fleReason" maxlength="200" autocomplete="off"></label>
+    <div class="notice" id="fleSum" style="margin-top:10px"></div>
+    <div class="settlement-actions"><button type="button" class="primary" data-send>✏️ ابعت التعديل للمصنع</button>${canCancel?'<button type="button" class="danger" data-cancel-order>🚫 الغي الطلبية كلها</button>':''}<button type="button" class="secondary-btn" data-close>إغلاق</button></div></div>`;
+  document.body.appendChild(box);
+  const close=()=>box.remove();
+  box.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
+  box.querySelector('.settlement-backdrop').onclick=close;
+  // الأصناف الجديدة: صنف الكتالوج عندك ← صنف المصنع (بيتختار لوحده لو اتربط قبل كده أو نفس الاسم والوزن) والعدد وسعر البيع والكود والحصوة
+  const news=[];
+  const newWrap=box.querySelector('#fleNewWrap');
+  const renderNew=()=>{
+    // (كروت بتلف على السطر اللي بعده — النافذة ضيقة وعلى الموبايل كمان)
+    const fld=(cap,html,basis)=>`<label style="flex:1 1 ${basis}px;min-width:0;margin:0">${cap}${html}</label>`;
+    newWrap.innerHTML=news.length?news.map((n,j)=>`<div class="fle-new" data-new="${j}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px">
+      ${fld('صنف الكتالوج',`<select class="fln-cat" data-j="${j}" style="width:100%">${catOpts.replace(`value="${esc(n.cat)}"`,`value="${esc(n.cat)}" selected`)}</select>`,200)}
+      ${fld('صنف المصنع',`<select class="fln-opt" data-j="${j}" style="width:100%">${facOpts(n.v)}</select>`,200)}
+      ${fld('العدد',`<input type="number" class="fln-qty" data-j="${j}" min="1" step="1" value="${esc(n.n)}" style="width:100%">`,80)}
+      ${fld('سعر البيع',`<input type="number" class="fln-price" data-j="${j}" min="0" step="0.01" value="${esc(n.sale)}" style="width:100%">`,100)}
+      ${fld('الكود',`<input class="fln-code" data-j="${j}" value="${esc(n.sku)}" placeholder="الكود" list="allSkuList" autocomplete="off" onfocus="fillSkuDatalist('allSkuList')" style="width:100%">`,100)}
+      ${fld('الحصوة',`<select class="fln-pebble" data-j="${j}" style="width:100%">${pebbleOptionsHtml(n.pebble)}</select>`,100)}
+      <button type="button" class="secondary-btn" data-rm-new="${j}" aria-label="شيل الصنف ده">× شيل</button></div>`).join(''):'<small>مفيش — اضغط «➕ صنف جديد» لو عايز تزوّد صنف.</small>';
+    newWrap.querySelectorAll('[data-rm-new]').forEach(b=>b.onclick=()=>{news.splice(+b.dataset.rmNew,1);renderNew();sum();});
+    newWrap.querySelectorAll('select,input').forEach(e=>{e.addEventListener('change',onNew);e.addEventListener('input',onNew);});
+  };
+  const catOf=n=>(db.factoryItems||[]).find(c=>String(c.id)===String(n.cat))||null;
+  const onNew=e=>{
+    const el=e.target,j=+el.dataset.j,n=news[j];if(!n)return;
+    if(el.classList.contains('fln-cat')){n.cat=el.value;const c=catOf(n);
+      if(c){n.v=guessFactoryOption({factoryProductId:c.id,productName:c.name,packageWeight:c.packageWeight},opts)||'';n.sale=catalogUnitPrices(c,+c.packageWeight,n.sku).sale||0;}
+      renderNew();}
+    else if(el.classList.contains('fln-opt'))n.v=el.value;
+    else if(el.classList.contains('fln-qty'))n.n=el.value;
+    else if(el.classList.contains('fln-price'))n.sale=el.value;
+    else if(el.classList.contains('fln-code'))n.sku=el.value.trim();
+    else if(el.classList.contains('fln-pebble'))n.pebble=el.value;
+    sum();
+  };
+  box.querySelector('#fleAddNew').onclick=()=>{news.push({cat:'',v:'',n:'1',sale:'',sku:'',pebble:''});renderNew();sum();};
+  const read=()=>rows.map((r,i)=>({r,n:+box.querySelector(`.fle-qty[data-i="${i}"]`).value,
+    code:r.locked?r.code:(box.querySelector(`.fle-code[data-i="${i}"]`)?.value||'').trim(),
+    pebble:r.locked?r.pebble:(box.querySelector(`.fle-pebble[data-i="${i}"]`)?.value||''),
+    rm:!!box.querySelector(`.fle-rm[data-i="${i}"]`)?.checked}));
+  const newInfo=n=>{const c=catOf(n),opt=opts.find(x=>x.v===n.v)||null,w=+c?.packageWeight||(opt?.unit==='package'?opt.weight:0)||0,eff=flEffOpt(opts,opt,w);
+    return {c,opt,eff,w,q:+n.n,price:eff?(eff.unit==='ton'?eff.price*w/1000:eff.price):0};};
+  const sum=()=>{
+    let tot=0;
+    read().forEach(({r,n,rm})=>{if(!rm)tot+=r.unit==='ton'?(r.fixed?r.kg:(+n||0)*r.pw)*r.price/1000:(+n||0)*r.price;});
+    let miss=0;
+    for(const n of news){const x=newInfo(n);if(!x.c||!x.eff||(x.eff.unit==='ton'&&!(x.w>0))){miss++;continue;}tot+=(+x.q||0)*x.price;}
+    box.querySelector('#fleSum').innerHTML=`${miss?`فاضل <strong>${miss}</strong> صنف جديد محتاج تختارله صنف الكتالوج وصنف المصنع. `:''}الإجمالي في المصنع بعد التعديل (تقريبًا، من غير ضريبة): <strong>${money(Math.round(tot*100)/100)}</strong> — كان ${money(+fo.total||0)}.`;
+  };
+  box.querySelectorAll('.fle-qty,.fle-code,.fle-pebble,.fle-rm').forEach(e=>{e.addEventListener('input',sum);e.addEventListener('change',sum);});
+  renderNew();sum();
+  const cancelBtn=box.querySelector('[data-cancel-order]');
+  if(cancelBtn)cancelBtn.onclick=()=>{const why=box.querySelector('#fleReason').value.trim();close();cancelFactoryOrder(o.id,why);};
+  box.querySelector('[data-send]').onclick=async e=>{
+    const btn=e.currentTarget;
+    const vals=read();
+    for(const {r,n,rm} of vals){
+      if(rm||r.fixed)continue;
+      if(!Number.isInteger(n)||n<=0)return daftarAlert(`عدد «${r.name}» لازم يبقى عدد عبوات صحيح أكبر من صفر (ولو عايز تشيله علّم «شيل»).`);
+      if(r.locked&&n<r.now)return daftarAlert(`«${r.name}» المصنع بدأ فيه — تقدر تزوّد عليه بس (مش أقل من ${r.now}).`);
+      if(n<r.other)return daftarAlert(`«${r.name}» اترحّل منه ${r.other} قبل كده — العدد مينفعش يبقى أقل من كده.`);
+    }
+    for(const nw of news){
+      const x=newInfo(nw);
+      if(!x.c)return daftarAlert('اختار صنف الكتالوج لكل صنف جديد (أو شيله بـ×).');
+      if(!x.eff)return daftarAlert(`اختار صنف المصنع لـ«${x.c.name}».`);
+      if(x.eff.unit==='ton'&&!(x.w>0))return daftarAlert(`«${x.c.name}» ملوش وزن عبوة في الكتالوج — اكتبه الأول.`);
+      if(!Number.isInteger(x.q)||x.q<=0)return daftarAlert(`عدد «${x.c.name}» لازم يبقى عدد عبوات صحيح أكبر من صفر.`);
+    }
+    const kept=vals.filter(v=>!v.rm);
+    if(!kept.length&&!news.length)return daftarAlert(canCancel?'شلت كل الأصناف — لو عايز تلغي الطلبية كلها اضغط «🚫 الغي الطلبية كلها».':'لازم يفضل صنف واحد على الأقل.');
+    const same=!news.length&&vals.every(({r,n,code,pebble,rm})=>!rm&&n===r.now&&code===r.code&&pebble===r.pebble);
+    if(same)return daftarAlert('مفيش تغيير — غيّر عدد أو كود أو حصوة، أو شيل صنف، أو زوّد صنف جديد.');
+    btn.disabled=true;
+    try{
+      const lines=[],local=[];
+      for(const {r,n,code,pebble} of kept){
+        const ln={key:r.key,code:code||null,pebble:pebble||null};
+        if(r.unit==='ton')ln.quantity_kg=r.pw>0?flNum(n*r.pw):String(r.kg);else ln.count=String(n);
+        lines.push(ln);local.push({key:r.key,n,sku:code,pebble,locked:r.locked});
+      }
+      for(const nw of news){
+        const x=newInfo(nw),key='L'+(nextKey++),code=String(nw.sku||'').trim()||null,pebble=nw.pebble||null;
+        const type=x.eff.unit==='package'?x.eff.type:(String(x.c.packageType||'').trim()||'شكارة');
+        lines.push({key,product_id:x.eff.pid,unit:'package',package_type:type,weight:flNum(x.w),count:String(x.q),code,pebble});
+        const sale=+nw.sale>=0&&nw.sale!==''?+nw.sale:(catalogUnitPrices(x.c,x.w,code).sale||0);
+        local.push({key,isNew:true,n:x.q,sku:code||'',pebble:pebble||'',item:{factoryProductId:x.c.id,productName:x.c.name,sku:code||'',quantity:x.q,
+          factoryPrice:Math.round(x.price*100)/100,salePrice:sale,unitPrice:sale,packageWeight:x.w,packageType:type,batchNo:'',pebble:pebble||'',total:x.q*sale,flk:key,fb:false,invoicedQty:0,movedQty:0}});
+        if(x.c.factoryLink?.v!==x.opt.v)x.c.factoryLink={v:x.opt.v,label:x.opt.label};
+      }
+      const reason=box.querySelector('#fleReason').value.trim()||null;
+      const xe={uid:crypto.randomUUID(),at:new Date().toISOString(),state:'sending',reason:reason||'',lines:local,
+        payload:{order_uid:o.factory.uid,ext_ref:String(displayNo('orders',o.id)),phone_at:new Date().toISOString(),reason,lines}};
+      const {r,err}=await factorySubmitEdit(o,xe);
+      close();
+      if(err&&!err.network)return daftarAlert(`المصنع مقبلش التعديل:\n${err.message}`);
+      if(err)return daftarAlert('مفيش نت دلوقتي — التعديل متسجل إنه هيتبعت، وهيتبعت لوحده أول ما النت يرجع (مش هيتكرر). الطلبية هنا بتتعدّل أول ما المصنع يسجّله.');
+      daftarToast(r.delivered?'✅ التعديل اتسجل في المصنع والطلبية اتعدّلت':'✅ التعديل اتبعت — هيتسجل في المصنع أول ما سيرفر المصنع يتصل، والطلبية هنا بتتعدّل ساعتها');
       await factoryLinkPull({quiet:true});
     }finally{btn.disabled=false;}
   };
@@ -10506,7 +10810,7 @@ document.querySelector('#jobSearch')?.addEventListener('input',()=>scheduleRende
 document.querySelector('#jobStatusFilter')?.addEventListener('change',()=>scheduleRender());
 // فتح التبويب من الشريط = القايمة
 document.querySelector('#nav [data-page="jobs"]')?.addEventListener('click',()=>{jobOpenId=null;});
-// ===== (2.22.0) «✏️ تعديل» عرض السعر (الفاتورة) بجد =====
+// ===== (2.22.0) «✏️ تعديل» الفاتورة بجد =====
 // الأصناف (الكمية والسعر، شيل صنف، أو صنف جديد من المخزون) والنقل والخصم والمسدَّد معاه وحسابه — والسبب لازم.
 // بيتطبّق الفرق بس:
 //   - المخزون: لكل صنف (الفرق بين الكمية الجديدة والقديمة) — بيرجع أو بيتسحب. الصنف اللي كان خلص من المخزون بيرجع لو الكمية قلت.
@@ -10518,10 +10822,10 @@ document.querySelector('#nav [data-page="jobs"]')?.addEventListener('click',()=>
 const IE_GEN='المخزون العام';
 function invoiceEditBlocker(inv){
   if(!inv)return 'لم يتم العثور على الفاتورة.';
-  if(isDebtRecord(inv))return inv.jobId?'دي مديونية شغلانة — بتتعدّل من صفحة الشغلانة.':'دي مديونية مش عرض سعر — امسحها وسجّلها تاني من ملف العميل.';
+  if(isDebtRecord(inv))return inv.jobId?'دي مديونية شغلانة — بتتعدّل من صفحة الشغلانة.':'دي مديونية مش فاتورة — امسحها وسجّلها تاني من ملف العميل.';
   const rets=db.customerReturns.filter(r=>String(r.invoiceId)===String(inv.id));
-  if(rets.length)return `عرض السعر ده عليه ${rets.length} مرتجع، والمرتجع مربوط بسطوره — التعديل هيلخبطه.\nلو محتاج تغيّر حاجة: سجّل مرتجع تاني، أو مديونية / سند قبض بالفرق.`;
-  if((inv.items||[]).some(i=>i.fromOrderId))return 'فيه أصناف في عرض السعر ده اتخصمت من طلبية العميل المحجوزة — التعديل مش متاح عليه.\nلو لازم: ألغيه واعمله تاني.';
+  if(rets.length)return `الفاتورة دي عليها ${rets.length} مرتجع، والمرتجع مربوط بسطوره — التعديل هيلخبطه.\nلو محتاج تغيّر حاجة: سجّل مرتجع تاني، أو مديونية / سند قبض بالفرق.`;
+  if((inv.items||[]).some(i=>i.fromOrderId))return 'فيه أصناف في الفاتورة دي اتخصمت من طلبية العميل المحجوزة — التعديل مش متاح عليه.\nلو لازم: ألغيه واعمله تاني.';
   return '';
 }
 // اللي اتدفع مع الفاتورة نفسها (كاش) والدفعة المقدمة من طلبيتها (ثابتة — مبتتغيّرش من التعديل)
@@ -10605,7 +10909,7 @@ function invoiceEditApply(inv,draft){
   if(plan.transport>0)inv.transport=plan.transport;else delete inv.transport;
   if(plan.discount>0)inv.discount=plan.discount;else delete inv.discount;
   if(inv.accountId){if(plan.cash>0.004){inv.accountId=plan.acc;const a=treasuryAccount(plan.acc);if(a)inv.paymentMethod=treasuryKind(a).method;}else delete inv.accountId;}
-  else if(plan.legacyDiff)treasuryAddEntry(plan.acc,plan.legacyDiff,today(),`${plan.legacyDiff>0?'زيادة':'رد'} المسدَّد في تعديل عرض سعر #${no} — «${inv.customer}»`);
+  else if(plan.legacyDiff)treasuryAddEntry(plan.acc,plan.legacyDiff,today(),`${plan.legacyDiff>0?'زيادة':'رد'} المسدَّد في تعديل فاتورة #${no} — «${inv.customer}»`);
   inv.cashDeposit=plan.cash;inv.orderDepositUsed=plan.odu;
   inv.deposit=cR2(plan.cash+plan.odu);inv.remaining=cR2(Math.max(0,plan.total-inv.deposit));   // (للنسخ القديمة بس — مبيتقريش)
   if(+inv.creditApplied>0)inv.creditApplied=Math.min(+inv.creditApplied,inv.remaining);
@@ -10622,11 +10926,11 @@ function openInvoiceEdit(id){
   ieDraft={id:String(inv.id),items:structuredClone(inv.items||[]),transport:docTransport(inv),discount:docDiscount(inv),cash,acc:String(inv.accountId||treasuryDefaultId()),reason:''};
   let box=document.getElementById('invoiceEditModal');if(box)box.remove();
   box=document.createElement('div');box.id='invoiceEditModal';
-  box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card invoice-edit-card" style="max-width:860px"><div class="settlement-title"><div><small>تعديل — نفس الرقم، والقديم بيتحفظ</small><h3>✏️ عرض سعر #${no} — ${esc(inv.customer)}</h3></div><button type="button" class="settlement-close" data-ie-close>×</button></div>
+  box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card invoice-edit-card" style="max-width:860px"><div class="settlement-title"><div><small>تعديل — نفس الرقم، والقديم بيتحفظ</small><h3>✏️ فاتورة #${no} — ${esc(inv.customer)}</h3></div><button type="button" class="settlement-close" data-ie-close>×</button></div>
     <div id="ieLines"></div>
     <div class="ie-add"><select id="ieAddProduct"></select><input id="ieAddQty" type="number" min="1" step="1" value="1" aria-label="الكمية" placeholder="الكمية" title="الكمية"><input id="ieAddPrice" type="number" min="0" step="0.01" aria-label="السعر" placeholder="السعر" title="السعر"><button type="button" class="secondary-btn" id="ieAddBtn">+ إضافة صنف</button></div>
     <div class="ie-grid"><label>مصروفات النقل<input id="ieTransport" type="number" min="0" step="0.01" value="${ieDraft.transport||0}"></label><label>الخصم<input id="ieDiscount" type="number" min="0" step="0.01" value="${ieDraft.discount||0}"></label>
-      <label>المسدَّد مع عرض السعر<input id="ieCash" type="number" min="0" step="0.01" value="${cash||0}"></label>
+      <label>المسدَّد مع الفاتورة<input id="ieCash" type="number" min="0" step="0.01" value="${cash||0}"></label>
       ${treasuryOn()?`<label>الحساب<select id="ieAcc">${treasuryOptionsHtml(ieDraft.acc)}</select></label>`:''}</div>
     ${odu>0?`<div class="notice">الدفعة المقدمة من الطلبية (${money(odu)}) محسوبة في المسدَّد ومبتتغيّرش من هنا.</div>`:''}
     <label>سبب التعديل (لازم)<input id="ieReason" maxlength="200" placeholder="مثلًا: العميل زوّد شكارتين / السعر اتكتب غلط"></label>
@@ -10677,10 +10981,10 @@ async function saveInvoiceEdit(inv,close){
   ieDraft.reason=document.querySelector('#ieReason')?.value||'';
   const plan=invoiceEditPlan(inv,ieDraft);if(plan.err)return daftarAlert(plan.err);
   const no=displayNo('invoices',inv.id);
-  if(!await daftarConfirm(`حفظ تعديل عرض سعر #${no} لـ«${inv.customer}»؟\nالإجمالي: ${money(plan.oldTotal)} ← ${money(plan.total)}${plan.stock.length?'\n'+plan.stock.map(s=>s.delta<0?`يرجع للمخزون: ${s.name} × ${-s.delta}`:`يتسحب من المخزون: ${s.name} × ${s.delta}`).join('\n'):''}\nالنسخة القديمة هتتحفظ في «سجل التعديلات».`))return;
+  if(!await daftarConfirm(`حفظ تعديل فاتورة #${no} لـ«${inv.customer}»؟\nالإجمالي: ${money(plan.oldTotal)} ← ${money(plan.total)}${plan.stock.length?'\n'+plan.stock.map(s=>s.delta<0?`يرجع للمخزون: ${s.name} × ${-s.delta}`:`يتسحب من المخزون: ${s.name} × ${s.delta}`).join('\n'):''}\nالنسخة القديمة هتتحفظ في «سجل التعديلات».`))return;
   const r=invoiceEditApply(inv,ieDraft);if(r.err)return daftarAlert(r.err);
   save();scheduleRender();refreshOpenCustomerProfile(inv.customer);close();
-  daftarToast(`✏️ اتعدّل عرض سعر #${no} — الإجمالي ${money(inv.total)}`);
+  daftarToast(`✏️ اتعدّلت فاتورة #${no} — الإجمالي ${money(inv.total)}`);
 }
 // «📝 سجل التعديلات»
 function openInvoiceHistory(id){
@@ -10689,7 +10993,7 @@ function openInvoiceHistory(id){
   const itemsTxt=items=>(items||[]).map(i=>`${esc(i.productName)} × ${i.quantity} × ${money(i.unitPrice)}`).join('<br>');
   let box=document.getElementById('invoiceHistoryModal');if(box)box.remove();
   box=document.createElement('div');box.id='invoiceHistoryModal';
-  box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card" style="max-width:860px"><div class="settlement-title"><div><small>سجل التعديلات</small><h3>📝 عرض سعر #${no} — ${esc(inv.customer)}</h3></div><button type="button" class="settlement-close" data-close>×</button></div>
+  box.innerHTML=`<div class="settlement-backdrop"></div><div class="settlement-card" style="max-width:860px"><div class="settlement-title"><div><small>سجل التعديلات</small><h3>📝 فاتورة #${no} — ${esc(inv.customer)}</h3></div><button type="button" class="settlement-close" data-close>×</button></div>
     ${h.length?table(['التاريخ','السبب','قبل التعديل','الإجمالي','المخزون'],h.map(x=>`<tr><td>${esc(x.date||'')}</td><td>${esc(x.reason||'')}</td><td>${itemsTxt(x.before?.items)}</td><td>${money(x.before?.total||0)} ← ${money(x.totalAfter??0)}</td><td>${(x.stock||[]).map(s=>`${s.delta<0?'↩️ رجع':'📦 اتسحب'} ${esc(s.name)} × ${Math.abs(s.delta)}`).join('<br>')||'—'}</td></tr>`)):'<div class="notice">مفيش تعديلات.</div>'}
     <div class="settlement-actions"><button type="button" class="secondary-btn" data-close>إغلاق</button></div></div>`;
   document.body.appendChild(box);
