@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.26.0";</script><meta charset="utf-8">
+<!doctype html><html lang="ar" dir="rtl"><head><script>window.DAFTAR_WEB_VERSION="2.28.0";</script><meta charset="utf-8">
 <!-- سياسة الأمان (CSP): البرنامج مبيشغّلش أي كود غير ملفاته هو، ومبيكلمش أي سيرفر غير السحابة بتاعته (Supabase).
      لو حد قدر يدخّل نص خبيث في البيانات، المتصفح هيمنعه يحمّل كود من برا أو يبعت البيانات لمكان تاني. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'">
@@ -1166,9 +1166,12 @@ function duplicatePurchaseGroups(){
 // للمصنع اتحذف قيده). بنحسبها لكل صنف (بالاسم) عشان تغيير الباتش ميعملش فرق وهمي.
 // (2.18.0) الكمية اللي فضلت في الشغلانة من خامة اتسحبت (اللي اتسحب − اللي رجع المخزون)
 function jobMatQty(m){return Math.max(0,(+m?.qty||0)-(+m?.returned||0));}
+// (2.28.0) الصنف اللي اسمه اتغيّر بـ « B» في الآخر (زي «جرافيتو كلاسيكو» ← «جرافيتو كلاسيكو B») هو نفس الصنف في المطابقة —
+// قبل كده كان بيطلع ناقص في اسم وزيادة في التاني (وزرار المطابقة كان بيسجّل مرتجع وهمي).
+const purchKey=name=>String(name||'').trim().replace(/\s+/g,' ').replace(/\s+B$/i,'');
 function purchasesInventoryReconcile(){
   const byName=new Map();
-  const row=name=>{const k=String(name||'').trim();if(!byName.has(k))byName.set(k,{name:k,bought:0,boughtValue:0,factoryBought:0,factoryValue:0,sold:0,custReturned:0,toFactory:0,stock:0,adjusted:0});return byName.get(k);};
+  const row=name=>{const n=String(name||'').trim(),k=purchKey(n);if(!byName.has(k))byName.set(k,{key:k,names:new Set(),bought:0,boughtValue:0,factoryBought:0,factoryValue:0,sold:0,custReturned:0,toFactory:0,stock:0,adjusted:0});const r=byName.get(k);if(n)r.names.add(n);return r;};
   for(const x of db.ledgerEntries){const r=row(x.description);r.bought+=+x.quantity||0;r.boughtValue+=+x.total||(+x.unitPrice||0)*(+x.quantity||0);}
   for(const o of db.orders){if(!o.received)continue;for(const i of orderItemsOf(o)){const r=row(i.productName);const q=+i.quantity||0,v=(+i.factoryPrice||0)*q;r.bought+=q;r.boughtValue+=v;r.factoryBought+=q;r.factoryValue+=v;}}
   const invById=new Map(db.invoices.map(i=>[String(i.id),i]));
@@ -1180,33 +1183,68 @@ function purchasesInventoryReconcile(){
   for(const p of db.products)row(p.name).stock+=+p.stock||0;
   // (2.12.0) تسوية الجرد (تالف / ضايع / فرق عدّ / زيادة) سبب معروف للفرق — مش «ناقص من غير سبب»
   for(const a of db.stockAdjustments||[])row(a.productName).adjusted+=+a.qty||0;
-  const rows=[...byName.values()].map(r=>({...r,missing:r.bought-r.sold+r.custReturned-r.toFactory+r.adjusted-r.stock,unitCost:r.factoryBought?r.factoryValue/r.factoryBought:(r.bought?r.boughtValue/r.bought:0)}));
+  const rows=[...byName.values()].map(r=>({...r,name:[...r.names].join(' / ')||r.key,missing:r.bought-r.sold+r.custReturned-r.toFactory+r.adjusted-r.stock,unitCost:r.factoryBought?r.factoryValue/r.factoryBought:(r.bought?r.boughtValue/r.bought:0)}));
   const b=purchasesBreakdown();
   const goods=b.ledger+b.orders-b.factoryReturns;
   const inventory=db.products.reduce((s,p)=>s+(+p.stock||0)*(+p.cost||+p.factoryPrice||0),0);
   const soldNet=db.invoices.reduce((s,x)=>s+invoiceCost(x),0)-db.customerReturns.reduce((s,x)=>s+returnCost(x),0)
     +(db.jobs||[]).reduce((s,j)=>s+(j.materials||[]).reduce((a,m)=>a+jobMatQty(m)*(+m.cost||0),0),0);   // (2.18.0)
   const adjValue=(db.stockAdjustments||[]).reduce((s,a)=>s+stockAdjustValue(a),0);
-  return {goods,inventory,soldNet,diff:Math.round((goods-inventory-soldNet+adjValue)*100)/100,
+  return {goods,inventory,soldNet,diff:Math.round((goods-inventory-soldNet+adjValue)*100)/100,gaps:rows.filter(r=>Math.abs(r.missing)>1e-9),
     factoryGaps:rows.filter(r=>r.missing>0&&r.factoryBought>0),otherGaps:rows.filter(r=>r.missing!==0&&!(r.missing>0&&r.factoryBought>0))};
 }
-// بيسجّل قيد "مرتجع للمصنع" لكل كمية مصنع ناقصة من المخزون من غير سبب مسجّل (من غير
-// ما ينقص المخزون تاني — الكمية أصلاً ناقصة). ده بيرجّع المشتريات تطابق المخزون.
-async function fixPurchasesInventory(){
-  const rec=purchasesInventoryReconcile();
-  if(!rec.factoryGaps.length)return daftarAlert('المشتريات مطابقة للمخزون — مفيش أصناف مصنع ناقصة من غير سبب.');
-  const total=rec.factoryGaps.reduce((s,r)=>s+r.missing*r.unitCost,0);
-  const ok=await daftarConfirm(`الأصناف دي اتشرت من المصنع وناقصة من المخزون من غير فاتورة ولا قيد مرتجع:\n${rec.factoryGaps.map(r=>`- ${r.name}: ${r.missing} × ${money(r.unitCost)} = ${money(r.missing*r.unitCost)}`).join('\n')}\n\nغالبًا دي بضاعة رجعت للمصنع واتحذف قيد مرتجعها. هيتسجل لكل صنف قيد «مرتجع للمصنع» (من غير ما المخزون يتغير)، فالمشتريات هتقل ${money(total)} وتطابق المخزون، ومديونية المصنع هتقل بنفس القيمة.\nمتأكد؟`);
+// (2.28.0) طلبية اتمسحت بعد ما بضاعتها دخلت المخزون واتباعت (الفواتير لسه شايلة رقمها): تمنها راح من المشتريات —
+// ولو كانت اتبعتت للمصنع، من حساب المصنع كمان. بترجع «قيد مشتريات» بالكمية اللي اتباعت بسعر المصنع (من غير ما المخزون يتغير)
+// + «طلب من المصنع» بنفس القيمة (لو مالهاش قيد في حساب المصنع).
+function deletedOrderPurchases(){
+  const ids=new Set(db.orders.map(o=>String(o.id))),del=db.deletedIds?.orders||{};
+  const done=new Set((db.ledgerEntries||[]).filter(x=>x.restoredOrderId).map(x=>String(x.restoredOrderId)));
+  const m=new Map();
+  for(const inv of db.invoices)for(const it of inv.items||[]){
+    const oid=String(it.fromOrderId||it.orderId||'');
+    if(!oid||ids.has(oid)||!del[oid]||done.has(oid))continue;
+    if(!m.has(oid))m.set(oid,{orderId:oid,customer:inv.customer||'',date:inv.date||today(),lines:[]});
+    m.get(oid).lines.push({productName:it.productName,sku:it.sku||'',quantity:+it.quantity||0,unitPrice:+it.factoryPrice||0});
+  }
+  return [...m.values()].map(g=>({...g,total:Math.round(g.lines.reduce((s,l)=>s+l.quantity*l.unitPrice,0)*100)/100,
+    hasDebit:(db.factoryLedger||[]).some(x=>x.type==='debit'&&String(x.orderId)===g.orderId)})).filter(g=>g.total>0);
+}
+async function restoreDeletedOrderPurchases(){
+  const list=deletedOrderPurchases();
+  if(!list.length)return daftarAlert('مفيش طلبيات ممسوحة تمنها ناقص من المشتريات.');
+  const total=list.reduce((s,g)=>s+g.total,0),debit=list.filter(g=>!g.hasDebit).reduce((s,g)=>s+g.total,0);
+  const ok=await daftarConfirm(`الطلبيات دي اتمسحت بعد ما بضاعتها دخلت المخزون واتباعت، فتمنها مش في المشتريات:\n${list.map(g=>`- ${g.customer||'المخزون العام'} (${g.date}): ${g.lines.map(l=>`${l.productName}${l.sku?` ${l.sku}`:''} × ${l.quantity}`).join('، ')} = ${money(g.total)}`).join('\n')}\n\nهيتسجل:\n- قيد مشتريات بـ ${money(total)} (المخزون مش هيتغير — البضاعة اتباعت)${debit>0?`\n- «طلب من المصنع» بـ ${money(debit)} — مديونية المصنع هتزيد`:''}\nمتأكد؟`);
   if(!ok)return;
-  for(const r of rec.factoryGaps){
-    // بنربط القيد بالباتش اللي فعلاً ناقص (الكمية المستلمة أكبر من الموجود)، عشان لو القيد
-    // اتحذف بعدين، الكمية ترجع لنفس الباتش مش لباتش تاني بنفس الاسم.
-    const sameName=db.products.filter(x=>String(x.name||'').trim()===r.name);
-    const p=sameName.filter(x=>x.orderId).sort((a,b)=>((+b.orderQuantity||0)-(+b.stock||0))-((+a.orderQuantity||0)-(+a.stock||0)))[0]||sameName[0];
-    db.factoryLedger.push({id:daftarNextId(),type:'return',amount:Math.round(r.missing*r.unitCost*100)/100,date:today(),note:`مطابقة المشتريات مع المخزون: مرتجع ${r.missing} وحدة من «${r.name}» للمصنع (قيده الأصلي كان اتحذف)`,productId:p?.id||'',productName:r.name,quantity:r.missing,reconciled:true});
+  for(const g of list){
+    for(const l of g.lines)db.ledgerEntries.push({id:daftarNextId(),date:g.date,description:l.productName,sku:l.sku,quantity:l.quantity,unitPrice:l.unitPrice,sellPrice:0,total:Math.round(l.quantity*l.unitPrice*100)/100,inStock:false,restoredOrderId:g.orderId,note:`طلبية ممسوحة (${g.customer||'المخزون العام'}) — بضاعتها اتباعت`});
+    if(!g.hasDebit)db.factoryLedger.push({id:daftarNextId(),type:'debit',amount:g.total,date:g.date,note:`طلبية اتمسحت بعد ترحيلها — ${g.customer||'المخزون العام'}: ${g.lines.map(l=>`${l.productName}${l.sku?` ${l.sku}`:''} × ${l.quantity}`).join('، ')}`,orderId:g.orderId});
   }
   save();scheduleRender();
-  daftarToast(`تم تسجيل مرتجعات للمصنع بقيمة ${money(total)} — المشتريات بقت مطابقة للمخزون.`);
+  daftarToast(`اترجع تمن ${list.length} طلبية ممسوحة للمشتريات (${money(total)})${debit>0?` وحساب المصنع زاد ${money(debit)}`:''}.`);
+}
+// (2.28.0) فروق قديمة في الكمية (المشتريات مش مطابقة للمخزون + المباع) والمخزون اللي في البرنامج مطابق للي في المخزن فعلاً:
+// بتتسجل «تسوية جرد» (فرق قديم) من غير ما المخزون يتغير — الناقص بيتخصم من صافي الربح والزيادة بتتزود، والمطابقة بتتظبط.
+// (قبل كده الزرار كان بيسجّل «مرتجع للمصنع» ويقلّل مديونية المصنع — حتى لما الفرق جاي من صنف اسمه اتغيّر.)
+async function fixPurchasesInventory(){
+  if(deletedOrderPurchases().length)return daftarAlert('رجّع تمن الطلبيات الممسوحة للمشتريات الأول (الزرار اللي فوق) — وبعدها شوف الفروق اللي فاضلة.');
+  const rec=purchasesInventoryReconcile();
+  if(!rec.gaps.length)return daftarAlert('كميات المشتريات مطابقة للمخزون والمباع — مفيش فروق.');
+  const v=r=>Math.round(-r.missing*r.unitCost*100)/100;
+  // فرق القروش اللي جاي من متوسط التكلفة (المباع بسعر شرائه وقت البيع) بيتحط على أكبر صنف — لو صغير — عشان المطابقة تبقى مظبوطة بالظبط
+  {const big=rec.gaps.reduce((m,r)=>Math.abs(v(r))>Math.abs(v(m))?r:m,rec.gaps[0]),rest=-rec.diff-rec.gaps.reduce((s,r)=>s+v(r),0);
+   if(Math.abs(rest)>0.004&&Math.abs(rest)<=Math.abs(v(big))*0.05)big.unitCost=Math.max(0,(v(big)+rest)/(-big.missing));}
+  const total=rec.gaps.reduce((s,r)=>s+v(r),0);
+  const ok=await daftarConfirm(`الفروق دي قديمة (المخزون في البرنامج مطابق للمخزن، والفرق في الحساب بس):\n${rec.gaps.map(r=>`- ${r.name}: ${r.missing>0?`ناقص ${r.missing}`:`زيادة ${-r.missing}`} × ${money(r.unitCost)} = ${money(Math.abs(v(r)))}`).join('\n')}\n\nهتتسجل «تسوية جرد — فرق قديم» لكل صنف من غير ما المخزون يتغير، و${money(Math.abs(total))} ${total<0?'هتتخصم من':'هتتزود على'} صافي الربح النهارده. حساب المصنع مش هيتغير.\nمتأكد؟`);
+  if(!ok)return;
+  for(const r of rec.gaps){
+    const p=db.products.find(x=>purchKey(x.name)===r.key);
+    const a={id:daftarNextId(),date:today(),productId:p?.id||'',productName:[...r.names][0]||r.key,sku:p?.sku||'',batchNo:'',before:r.stock,after:r.stock,qty:-r.missing,unitCost:r.unitCost,
+      reason:'history',reasonLabel:'فرق قديم (مطابقة المشتريات)',note:'المخزون مااتغيّرش',history:true};
+    a.value=stockAdjustValue(a);
+    (db.stockAdjustments??=[]).push(a);
+  }
+  save();scheduleRender();
+  daftarToast(`اتسجلت ${rec.gaps.length} تسوية فرق قديم — المخزون زي ما هو.`);
 }
 // قيد «تسوية: مطابقة» القديم استبدل قيود طلبات المصنع بقيمة المخزون وقتها، فمديونية
 // المصنع بقت ناقصة (أي بضاعة اتباعت أو اترجعت وقتها اختفت منها). هنا بنرجّع قيد
@@ -1214,8 +1252,8 @@ async function fixPurchasesInventory(){
 function factoryRebuildPlan(){
   const settlements=(db.factoryLedger||[]).filter(x=>x.type==='debit'&&String(x.note||'').startsWith('تسوية: مطابقة'));
   const withDebit=new Set((db.factoryLedger||[]).filter(x=>x.type==='debit'&&x.orderId!=null&&x.orderId!=='').map(x=>String(x.orderId)));
-  // (الطلبية اللي اتبعتت للمصنع قيدها فواتير المصنع نفسها — مش ترحيلها)
-  const missingOrders=db.orders.filter(o=>o.received&&!withDebit.has(String(o.id))&&!orderSentToFactory(o)).map(o=>({order:o,amount:orderItemsOf(o).reduce((s,i)=>s+(+i.factoryPrice||0)*(+i.quantity||0),0)})).filter(x=>x.amount>0);
+  // (الطلبية اللي فاتورة المصنع بتاعتها متسجلة قيدها الفاتورة نفسها — مش ترحيلها)
+  const missingOrders=db.orders.filter(o=>o.received&&!withDebit.has(String(o.id))&&!factoryInvoiceDebitFor(o)).map(o=>({order:o,amount:orderItemsOf(o).reduce((s,i)=>s+(+i.factoryPrice||0)*(+i.quantity||0),0)})).filter(x=>x.amount>0);
   return {settlements,missingOrders};
 }
 async function rebuildFactoryAccount(){
@@ -1232,9 +1270,26 @@ async function rebuildFactoryAccount(){
   save();scheduleRender();
   daftarToast(`تم إعادة بناء حساب المصنع — المديونية الحالية ${money(factoryBalance())}.`);
 }
+// (2.27.0) طلبيات اترحّلت للمخزون ومش متسجلة على حساب المصنع خالص (أغلبها اتبعتت للمصنع وكانت مستنية فاتورته
+// اللي مجتش) — بتتسجل «طلب من المصنع» بقيمتها بسعر المصنع يوم ترحيلها. اللي ليها فاتورة مصنع متسجلة مبتدخلش.
+function receivedOrdersWithoutFactoryDebit(){
+  const withDebit=new Set((db.factoryLedger||[]).filter(x=>x.type==='debit'&&x.orderId!=null&&x.orderId!=='').map(x=>String(x.orderId)));
+  return db.orders.filter(o=>o.received&&!withDebit.has(String(o.id))&&!factoryInvoiceDebitFor(o))
+    .map(o=>({order:o,amount:Math.round(orderItemsOf(o).reduce((s,i)=>s+(+i.factoryPrice||0)*(+i.quantity||0),0)*100)/100})).filter(x=>x.amount>0);
+}
+async function recordReceivedOrdersFactoryDebit(){
+  const list=receivedOrdersWithoutFactoryDebit();
+  if(!list.length)return daftarAlert('كل الطلبيات المرحّلة متسجلة على حساب المصنع.');
+  const total=list.reduce((s,x)=>s+x.amount,0),before=factoryBalance();
+  const ok=await daftarConfirm(`الطلبيات دي اترحّلت للمخزون ومش متسجلة على حساب المصنع:\n${list.slice(0,12).map(x=>`- #${displayNo('orders',x.order.id)} ${x.order.customer||'المخزون العام'} (${x.order.receivedDate||x.order.date||'—'}) = ${money(x.amount)}`).join('\n')}${list.length>12?`\n... و${list.length-12} طلبية تانية`:''}\n\nهيتسجل لكل طلبية قيد «طلب من المصنع» بقيمتها بسعر المصنع (${list.length} طلبية = ${money(total)}).\nمديونية المصنع: ${money(before)} ← ${money(before+total)}\nمتأكد؟`);
+  if(!ok)return;
+  for(const {order,amount} of list)db.factoryLedger.push({id:daftarNextId(),type:'debit',amount,date:order.receivedDate||order.date||today(),note:`ترحيل طلبية #${displayNo('orders',order.id)} للمخزون${order.factory?' (اتبعتت للمصنع — من غير فاتورة مصنع)':''}`,orderId:order.id});
+  save();scheduleRender();
+  daftarToast(`تم تسجيل ${list.length} طلبية على حساب المصنع بـ ${money(total)} — المديونية الحالية ${money(factoryBalance())}.`);
+}
 function purchasesBreakdownHtml(){
   const b=purchasesBreakdown(),total=b.ledger+b.orders-b.factoryReturns+b.repPay;
-  const rec=purchasesInventoryReconcile();
+  const rec=purchasesInventoryReconcile(),lost=deletedOrderPurchases();
   const d=duplicatePurchaseGroups();
   const dupLedgerExtra=d.ledger.reduce((s,g)=>s+(g.length-1)*(+g[0].total||(+g[0].unitPrice||0)*(+g[0].quantity||0)),0);
   const dupOrderExtra=d.orders.reduce((s,g)=>s+(g.length-1)*(g[0].items?.length?g[0].items:[{factoryPrice:g[0].factoryPrice,quantity:g[0].quantity}]).reduce((a,i)=>a+(+i.factoryPrice||0)*(+i.quantity||0),0),0);
@@ -1242,8 +1297,8 @@ function purchasesBreakdownHtml(){
   // مطابقة البضاعة: المشتريات (من غير مدفوعات المناديب) = المخزون + المباع.
   const matched=Math.abs(rec.diff)<0.5;
   html+=`<div class="notice ${matched?'tone-success':'tone-danger'}" style="margin-bottom:12px"><strong>مطابقة المشتريات مع المخزون:</strong> مشتريات البضاعة ${money(rec.goods)} — المخزون بسعر الشراء ${money(rec.inventory)}${Math.abs(rec.soldNet)>=0.01?` + المباع بسعر الشراء ${money(rec.soldNet)}`:''} ${matched?'— <strong>مطابق ✓</strong>':`— <strong>الفرق ${money(rec.diff)}</strong>`}`+
-    (rec.factoryGaps.length?`<div style="margin-top:6px">أصناف مصنع ناقصة من المخزون من غير فاتورة ولا قيد مرتجع: ${rec.factoryGaps.map(r=>`«${esc(r.name)}» ${r.missing} وحدة (${money(r.missing*r.unitCost)})`).join('، ')} <button type="button" class="danger" onclick="fixPurchasesInventory()">مطابقة المشتريات مع المخزون</button></div>`:'')+
-    (rec.otherGaps.length?`<div style="margin-top:6px"><small>أصناف كميتها مش مطابقة: ${rec.otherGaps.map(r=>`«${esc(r.name)}» ${r.missing>0?'ناقص':'زيادة'} ${Math.abs(r.missing)}`).join('، ')}</small></div>`:'')+
+    (lost.length?`<div style="margin-top:6px">طلبيات اتمسحت بعد ما بضاعتها اترحّلت واتباعت — تمنها مش في المشتريات: ${lost.map(g=>`«${esc(g.customer||'المخزون العام')}» ${esc(g.date)} (${money(g.total)})`).join('، ')} <button type="button" class="danger" onclick="restoreDeletedOrderPurchases()">رجّع تمنها للمشتريات</button></div>`:'')+
+    (rec.gaps.length?`<div style="margin-top:6px">أصناف كميتها مش مطابقة (المشتريات − المباع ≠ المخزون): ${rec.gaps.map(r=>`«${esc(r.name)}» ${r.missing>0?'ناقص':'زيادة'} ${Math.abs(r.missing)}`).join('، ')}${lost.length?'':` <button type="button" class="danger" onclick="fixPurchasesInventory()">تسجيلها فرق جرد قديم</button>`}<br><small>لو المخزون اللي في البرنامج مطابق للمخزن فعلًا: الفرق قديم في الحساب، وبيتسجل تسوية جرد من غير ما المخزون يتغير.</small></div>`:'')+
     `</div>`;
   if(d.ledger.length||d.orders.length){
     html+=`<div class="notice tone-danger" style="margin-bottom:12px">⚠️ <strong>فيه مشتريات شكلها متسجلة أكتر من مرة</strong> (ممكن تكون زودت رقم المشتريات بحوالي ${money(dupLedgerExtra+dupOrderExtra)}):`+
@@ -1613,8 +1668,10 @@ function renderNow(){
    const suspiciousHtml=suspiciousFactory.length?`<div class="notice tone-danger" style="margin-bottom:12px">⚠️ فيه <strong>${suspiciousFactory.length}</strong> قيد زيادة في حساب المصنع بإجمالي <strong>${money(suspiciousFactory.reduce((s,x)=>s+(+x.entry.amount||0),0))}</strong> (قيود مكررة أو اتضافت تلقائيًا بالغلط). <button type="button" class="danger" onclick="cleanFactoryLedgerSuspicious()">مراجعة وحذف القيود الزيادة</button></div>`:'';
    const rebuild=factoryRebuildPlan();
    const rebuildHtml=rebuild.settlements.length?`<div class="notice tone-danger" style="margin-bottom:12px">⚠️ حساب المصنع فيه قيد «تسوية» قديم (${money(rebuild.settlements.reduce((s,x)=>s+(+x.amount||0),0))}) بدل قيود الطلبيات الفعلية، فالمديونية مش دقيقة. المفروض: المديونية = الطلبات من المصنع − المرتجع − المدفوع. <button type="button" class="danger" onclick="rebuildFactoryAccount()">إعادة بناء حساب المصنع من الطلبيات</button></div>`:'';
+   const noDebit=rebuild.settlements.length?[]:receivedOrdersWithoutFactoryDebit();
+   const noDebitHtml=noDebit.length?`<div class="notice tone-danger" style="margin-bottom:12px">⚠️ فيه <strong>${noDebit.length}</strong> طلبية اترحّلت للمخزون ومش متسجلة على حساب المصنع بإجمالي <strong>${money(noDebit.reduce((s,x)=>s+x.amount,0))}</strong> (اتبعتت للمصنع وكانت مستنية فاتورته اللي مجتش)، فالمديونية ناقصة. <button type="button" class="danger" onclick="recordReceivedOrdersFactoryDebit()">تسجيلها على حساب المصنع</button></div>`:'';
    const payBar=typeof factoryPayBarHtml==='function'?factoryPayBarHtml():'';
-   document.querySelector('#factoryLedgerTable').innerHTML=rebuildHtml+suspiciousHtml+payBar+(db.factoryLedger.length
+   document.querySelector('#factoryLedgerTable').innerHTML=rebuildHtml+noDebitHtml+suspiciousHtml+payBar+(db.factoryLedger.length
      ?pagedTable('factoryLedger',['التاريخ','النوع','التفاصيل','القيمة','تأثيره على الرصيد',''],sortedLedger,ledgerRowFn,'')
      :'<div class="empty">لا يوجد أي قيد في حساب المصنع حتى الآن.</div>');
  }
@@ -1906,6 +1963,8 @@ async function cancelOrder(id){
   const o=db.orders.find(x=>String(x.id)===String(id));
   if(!o)return daftarAlert('لم يتم العثور على الطلبية.');
   if(o.received)return daftarAlert('لا يمكن إلغاء طلبية تم ترحيلها للمخزون.');
+  // (2.28.0) بضاعتها دخلت المخزون أو اتباع منها (والطلبية رجعت «لسه ما اترحّلتش» بالغلط): مسحها بيشيل تمنها من المشتريات
+  {const t=orderStockTrace(o);if(t)return daftarAlert(`${orderTraceText(o,t)}\n\nمتتمسحش (تمنها هيتشال من المشتريات وحساب المصنع) — افتح «📦 ترحيل للمخزون» من قايمة الطلبية وعلّمها «اترحّلت».`);}
   // اتبعتت للمصنع: الإلغاء بيروح للمصنع الأول — إلا لو المصنع قفل الباقي (الباقي مش جاي)
   // (2.26.0) لو لسه في المصنع ومخلصتش: الإلغاء بيتبعت للمصنع الأول، وبعد ما يلغيها بتتمسح هنا
   if(orderSentToFactory(o)&&o.factory.stage!=='closed'){
@@ -1945,9 +2004,17 @@ async function cancelOrder(id){
   if(customer)refreshOpenCustomerProfile(customer);
   daftarAlert('تم إلغاء ومسح الطلبية بنجاح.'+(keepAsCredit?` والدفعة المقدمة ${money(cash)} بقى رصيد للعميل.`:(cash>0&&customer?` والدفعة المقدمة ${money(cash)} متسجل إنه اترجع للعميل.`:''))+(fromReturns>0&&customer?` و${money(fromReturns)} رجعت رصيد مرتجعات.`:''));
 }
-// طلبية اتبعتت للمصنع (49-factory-link.js) ولسه مربوطة: فاتورة المصنع هي اللي بتتسجل في حساب المصنع
+// طلبية اتبعتت للمصنع (49-factory-link.js) ولسه مربوطة
 function orderSentToFactory(o){return typeof factoryLinked==='function'&&factoryLinked(o);}
-const factoryAccountText=o=>orderSentToFactory(o)?'وفاتورة المصنع بتتسجل في «حساب المصنع» لوحدها':'وتسجيل قيمتها في حساب المصنع';
+// (2.27.0) المصنع لسه مش شغّال فعلي وفواتيره مش بتيجي: الطلبية اللي اتبعتت للمصنع بتتسجل على حساب المصنع وقت
+// الترحيل زي أي طلبية — إلا لو فاتورة المصنع بتاعتها وصلت قبل الترحيل. والفاتورة اللي تيجي بعد الترحيل مبتتسجلش
+// (syncFactoryInvoices) — قيد واحد بس للطلبية، مش مرتين.
+function factoryInvoiceDebitFor(o){const uid=o?.factory?.uid;return !!uid&&(db.factoryLedger||[]).some(x=>x.type==='debit'&&x.factoryInvoiceId&&String(x.factoryOrderUid)===String(uid));}
+function factoryReceiveDebitForUid(uid){
+  const ids=new Set(db.orders.filter(o=>o.factory&&String(o.factory.uid)===String(uid)).map(o=>String(o.id)));
+  return ids.size>0&&(db.factoryLedger||[]).some(x=>x.type==='debit'&&!x.factoryInvoiceId&&x.orderId!=null&&ids.has(String(x.orderId)));
+}
+const factoryAccountText=o=>factoryInvoiceDebitFor(o)?'وفاتورة المصنع بتاعتها متسجلة في «حساب المصنع» قبل كده':'وتسجيل قيمتها في حساب المصنع';
 function receiveOrder(id,transport){
   const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return;if(o.received)return daftarAlert('هذه الطلبية تم ترحيلها بالفعل.');
   const err=receiveOrderCore(o);if(err)return daftarAlert(err);
@@ -2028,7 +2095,7 @@ async function openReceiveOrder(id){
     if(items.every((it,i)=>rec[i]===(+it.quantity||0)))return receiveOrder(o.id,t);
     const res=receiveOrderPartial(o,rec);if(res.err)return daftarAlert(res.err);
     if(!res.rest)return afterOrderReceived(o,`تم ترحيل الطلبية إلى المخزون بكل أصنافها وكمياتها، ${factoryAccountText(o)}.`,t);
-    afterOrderReceived(o,`تم ترحيل اللي وصل من طلبية #${displayNo('orders',o.id)} للمخزون${orderSentToFactory(o)?' (وفاتورة المصنع بتتسجل في «حساب المصنع» لوحدها)':''} — والباقي بقى طلبية #${displayNo('orders',res.rest.id)} لسه ما اترحّلتش${res.rest.deposit>0?` (ومعاها ${money(res.rest.deposit)} من الدفعة المقدمة)`:''}.`,t);
+    afterOrderReceived(o,`تم ترحيل اللي وصل من طلبية #${displayNo('orders',o.id)} للمخزون${factoryInvoiceDebitFor(o)?' (وفاتورة المصنع بتاعتها متسجلة في «حساب المصنع» قبل كده)':''} — والباقي بقى طلبية #${displayNo('orders',res.rest.id)} لسه ما اترحّلتش${res.rest.deposit>0?` (ومعاها ${money(res.rest.deposit)} من الدفعة المقدمة)`:''}.`,t);
   };
 }
 function receiveOrderPartial(o,rec){
@@ -2110,8 +2177,8 @@ function receiveOrderCore(o){
   // ده منفصل عن حساب "المشتريات" (اللي بيتحسب فيه تلقائيًا برضو لغرض الأرباح)،
   // لأن الاتنين مقاييس مختلفة: المشتريات لحساب الربح، وحساب المصنع لمتابعة
   // مديونيتك الفعلية كعميل عند المصنع.
-  // الطلبية اتبعتت للمصنع: فاتورة المصنع هي اللي بتتسجل في حساب المصنع (49-factory-link.js) — مفيش قيد هنا عشان متتحسبش مرتين.
-  const factoryDebitAmount=orderSentToFactory(o)?0:items.reduce((s,it)=>s+(+it.factoryPrice||0)*(+it.quantity||0),0);
+  // (2.27.0) الطلبية اللي اتبعتت للمصنع بتتسجل هنا برضو — إلا لو فاتورة المصنع بتاعتها اتسجلت قبل كده (متتحسبش مرتين).
+  const factoryDebitAmount=factoryInvoiceDebitFor(o)?0:items.reduce((s,it)=>s+(+it.factoryPrice||0)*(+it.quantity||0),0);
   if(factoryDebitAmount>0){
     db.factoryLedger.push({id:daftarNextId(),type:'debit',amount:factoryDebitAmount,date:o.date||today(),note:`ترحيل طلبية #${displayNo('orders',o.id)} للمخزون`,orderId:o.id});
   }
@@ -2172,7 +2239,7 @@ function printSelectedOrders(){
 async function bulkReceiveOrders(){
   const orders=[...window.daftarOrderSel].map(id=>db.orders.find(o=>String(o.id)===id)).filter(o=>o&&!o.received);
   if(!orders.length)return daftarAlert('حدد طلبية واحدة على الأقل لسه ما اترحّلتش.');
-  if(!await daftarConfirm(`ترحيل ${orders.length} طلبية للمخزون مرة واحدة؟\n${orders.map(o=>`- #${displayNo('orders',o.id)} ${o.customer||'المخزون العام'} (${money(o.total||0)})`).join('\n')}\n\nكل طلبية هتدخل المخزون وتتسجل في حساب المصنع، زي الترحيل العادي بالظبط${orders.some(orderSentToFactory)?' (اللي اتبعتت للمصنع: فاتورة المصنع هي اللي بتتسجل)':''}.`))return;
+  if(!await daftarConfirm(`ترحيل ${orders.length} طلبية للمخزون مرة واحدة؟\n${orders.map(o=>`- #${displayNo('orders',o.id)} ${o.customer||'المخزون العام'} (${money(o.total||0)})`).join('\n')}\n\nكل طلبية هتدخل المخزون وتتسجل في حساب المصنع، زي الترحيل العادي بالظبط${orders.some(factoryInvoiceDebitFor)?' (اللي فاتورة المصنع بتاعتها متسجلة قبل كده مش هتتسجل تاني)':''}.`))return;
   const done=[],failed=[];
   for(const o of orders){const err=receiveOrderCore(o);err?failed.push(`#${displayNo('orders',o.id)}: ${err}`):done.push(o);}
   window.daftarOrderSel.clear();
@@ -2639,6 +2706,12 @@ function openStockAdjustLog(){
 }
 async function undoStockAdjustment(id){
   const a=(db.stockAdjustments||[]).find(x=>String(x.id)===String(id));if(!a)return false;
+  // (2.28.0) «فرق قديم» من مطابقة المشتريات مغيّرش المخزون — إلغاؤه مبيغيّرهوش برضو
+  if(a.history){
+    if(!await daftarConfirm(`إلغاء تسوية «${a.productName}» (${a.qty>0?'+':''}${a.qty} — ${a.reasonLabel}) بتاريخ ${a.date}؟\nالمخزون مش هيتغير، وقيمتها (${money(Math.abs(stockAdjustValue(a)))}) هتتشال من صافي الربح.`))return false;
+    markDeleted('stockAdjustments',a.id);db.stockAdjustments=db.stockAdjustments.filter(x=>x!==a);
+    save();scheduleRender();daftarToast(`اتلغت تسوية «${a.productName}».`);return true;
+  }
   let p=db.products.find(x=>String(x.id)===String(a.productId));
   const now=p?(+p.stock||0):0,next=now-(+a.qty||0);
   if(next<0)return daftarAlert(`مينفعش تلغي التسوية دي: «${a.productName}» فاضل منه ${now} بس في المخزون (اتباع منه بعد التسوية).`),false;
@@ -9614,6 +9687,8 @@ function syncFactoryInvoices(st){
       const amount=Math.round((+inv.total||0)*100)/100;
       if(ex){if(+ex.amount!==amount){ex.amount=amount;changed=true;}continue;}
       if(tomb[String(id)])continue;
+      // (2.27.0) الطلبية اترحّلت واتسجلت على حساب المصنع وقت الترحيل — الفاتورة مبتتسجلش تاني
+      if(factoryReceiveDebitForUid(fo.uid))continue;
       db.factoryLedger.push({id,type:'debit',amount,date:cairoDate(inv.created_at),factoryInvoiceId:Number(inv.id),factoryOrderUid:String(fo.uid),
         note:`فاتورة المصنع ${inv.number}${local?` — طلبية #${displayNo('orders',local.id)}`:''} — ${fo.customer||''}${inv.exit_no?` — إذن تسليم بضاعة ${inv.exit_no}`:''}`});
       changed=true;
